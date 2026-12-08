@@ -3,6 +3,23 @@
 Notable changes to this service, newest first, per release. This file is written for whoever
 runs the service or integrates against it.
 
+## v0.7.0
+
+A document's download is relayed as a stream, so a stored document of any size the document service keeps reaches the browser whole, and a download that cannot be completed ends in an error instead of a short file.
+
+**Deploy document-store v0.3.0 or later first:** on an older store a slow download is cut after about 10 seconds.
+
+### Changed
+
+- **`GET /api/portal/v1/documents/{id}/download` streams the document.** The bytes are copied from the document service to the browser as they arrive, with the service's `Content-Type`, `Content-Disposition` and `Content-Length`; the service no longer holds the whole document in memory first, and a document over 16 MiB is no longer refused. The call to the document service and the copy together are allowed 10 minutes.
+- **A download that is not the length the document service declared fails.** The service checks the length while it copies: if the document service's body ends early or runs on past its declared length, the connection to the browser is ended with fewer bytes than the length it was promised, so the browser's download fails, and the service logs an error line with the two lengths (never a name). A document service that declares no usable length is answered with `502` before the first byte. A refusal by the document service is relayed as before.
+- **`GET /api/portal/v1/documents/{id}/data-objects/{name}` streams the inner file the same way.** An inner original can be as large as a stored file; it is copied to the browser as it arrives under the same length check and the same 10 minutes, and is no longer refused above 16 MiB. The review purpose of the call is unchanged.
+- **`go-authbyte` v0.49.0** (was v0.46.0). Its buffered calls now refuse an answer over 16 MiB and a body cut short, none of its calls follows a redirect any more, and the path rules of v0.48.0 apply to the calls this service signs. No other call of this service moves with it.
+
+### What a caller of this service may meet
+
+The service is called by the browser with a session cookie, not with a DPoP-bound token, so the library's changes from v0.47.1 to v0.49.0 to the checking of incoming proofs (the proof's address compared with the path as it arrived; a path with a dot segment or a malformed escape refused with `401`; a proof's key matched before the nonce challenge) do not apply to any route of this service. On its outgoing calls no redirect is followed: a `3xx` from a platform service is returned as the answer, not followed.
+
 ## v0.6.1
 
 ### Fixed

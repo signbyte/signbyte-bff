@@ -39,6 +39,10 @@ type routedResponse struct {
 	body     []byte
 }
 
+func (d *routingDoer) DoServiceOnBehalfStream(ctx context.Context, audience, scope, sub, token, method, fullURL string, hdr http.Header, body []byte) (*authclient.StreamResponse, error) {
+	return streamFromBuffered(d.DoServiceOnBehalf(ctx, audience, scope, sub, token, method, fullURL, hdr, body))
+}
+
 func (d *routingDoer) DoServiceOnBehalfWithTimeout(ctx context.Context, _ time.Duration, audience, scope, sub, token, method, fullURL string, hdr http.Header, body []byte) (*authclient.BackgroundResponse, error) {
 	return d.DoServiceOnBehalf(ctx, audience, scope, sub, token, method, fullURL, hdr, body)
 }

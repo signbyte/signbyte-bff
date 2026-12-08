@@ -20,10 +20,13 @@ import (
 // exchange. The WithTimeout variant carries a per-call overall timeout for
 // operations that legitimately outlast the client's default ceiling (a
 // long-term-archival validation runs tens of seconds upstream).
+// DoServiceOnBehalfStream is the streamed form for file bytes: the answer's body is
+// handed over unread, and ctx must carry a deadline.
 // *authclient.Client satisfies it; tests inject a stub.
 type Doer interface {
 	DoServiceOnBehalf(ctx context.Context, audience, scope, subjectSub, subjectToken, method, fullURL string, reqHeader http.Header, body []byte) (*authclient.BackgroundResponse, error)
 	DoServiceOnBehalfWithTimeout(ctx context.Context, timeout time.Duration, audience, scope, subjectSub, subjectToken, method, fullURL string, reqHeader http.Header, body []byte) (*authclient.BackgroundResponse, error)
+	DoServiceOnBehalfStream(ctx context.Context, audience, scope, subjectSub, subjectToken, method, fullURL string, reqHeader http.Header, body []byte) (*authclient.StreamResponse, error)
 }
 
 // slowOpTimeout is the per-call ceiling for starting a signing and for the
@@ -82,6 +85,35 @@ func doOnBehalf(ctx context.Context, d Doer, service, audience, scope, method, u
 	}
 
 	return &Response{StatusCode: resp.StatusCode, Header: resp.Header, Body: resp.Body}, nil
+}
+
+// refusalReadLimit is how much of a refusal's body is read before the rest is dropped:
+// a refusal is a small problem document, never file bytes.
+const refusalReadLimit = 64 << 10
+
+// doStreamOnBehalf issues a request on behalf of the end user and answers it unread,
+// for file bytes: the body of a 2xx answer belongs to the caller, who closes it.
+// Any other status is an *HTTPError carrying the refusal's body (at most
+// refusalReadLimit bytes of it), the body closed. It fails closed when no subject
+// token is present.
+func doStreamOnBehalf(ctx context.Context, d Doer, service, audience, scope, method, url string, obo OnBehalf, hdr http.Header) (*authclient.StreamResponse, error) {
+	if obo.Token == "" {
+		return nil, fmt.Errorf("%s: missing on-behalf-of subject token", service)
+	}
+
+	resp, err := d.DoServiceOnBehalfStream(ctx, audience, scope, obo.Sub, obo.Token, method, url, hdr, nil)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", service, err)
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		// A refusal whose body cannot be read still is the service's answer: its
+		// status is relayed, its words are not.
+		body, _ := authclient.ReadAtMost(resp, refusalReadLimit)
+
+		return nil, &HTTPError{Service: service, StatusCode: resp.StatusCode, Body: string(body)}
+	}
+
+	return resp, nil
 }
 
 // doJSONOnBehalf is doOnBehalf that requires a 2xx and, when out is non-nil,

@@ -30,6 +30,10 @@ func (d *countingDoer) DoServiceOnBehalf(_ context.Context, _, _, _, _, _, _ str
 	return &authclient.BackgroundResponse{StatusCode: d.status, Body: d.body}, nil
 }
 
+func (d *countingDoer) DoServiceOnBehalfStream(ctx context.Context, audience, scope, sub, token, method, fullURL string, hdr http.Header, body []byte) (*authclient.StreamResponse, error) {
+	return streamFromBuffered(d.DoServiceOnBehalf(ctx, audience, scope, sub, token, method, fullURL, hdr, body))
+}
+
 func (d *countingDoer) DoServiceOnBehalfWithTimeout(ctx context.Context, _ time.Duration, audience, scope, sub, token, method, fullURL string, hdr http.Header, body []byte) (*authclient.BackgroundResponse, error) {
 	return d.DoServiceOnBehalf(ctx, audience, scope, sub, token, method, fullURL, hdr, body)
 }

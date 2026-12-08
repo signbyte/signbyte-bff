@@ -50,6 +50,24 @@ type stubDoer struct {
 	body     []byte
 	lastBody []byte
 	lastURL  string
+	// stream, when set, answers the streamed call in place of the canned body.
+	stream func(ctx context.Context) (*authclient.StreamResponse, error)
+	// streamCalls records, for each streamed call, whether its context had a deadline
+	// and the request headers it carried.
+	streamDeadlines []bool
+	streamHeaders   []http.Header
+}
+
+func (s *stubDoer) DoServiceOnBehalfStream(ctx context.Context, audience, scope, sub, token, method, fullURL string, hdr http.Header, body []byte) (*authclient.StreamResponse, error) {
+	_, has := ctx.Deadline()
+	s.streamDeadlines = append(s.streamDeadlines, has)
+	s.streamHeaders = append(s.streamHeaders, hdr)
+	s.lastURL = fullURL
+	if s.stream != nil {
+		return s.stream(ctx)
+	}
+
+	return streamFromBuffered(s.DoServiceOnBehalf(ctx, audience, scope, sub, token, method, fullURL, hdr, body))
 }
 
 func (s *stubDoer) DoServiceOnBehalf(_ context.Context, _, _, _, _, _, fullURL string, _ http.Header, body []byte) (*authclient.BackgroundResponse, error) {

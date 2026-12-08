@@ -5,7 +5,7 @@ go 1.27.4
 require (
 	azugo.io/azugo v0.50.2
 	azugo.io/core v0.50.1
-	github.com/gmb-lib/go-authbyte v0.46.0
+	github.com/gmb-lib/go-authbyte v0.49.0
 	github.com/gmb-lib/go-docgate v1.0.7
 	github.com/gmb-lib/go-gdpr-audit v1.2.0
 	github.com/gmb-lib/go-platform-kit v1.14.0
@@ -16,6 +16,7 @@ require (
 	github.com/spf13/cobra v1.10.2
 	github.com/spf13/viper v1.21.0
 	github.com/valyala/fasthttp v1.79.0
+	go.opentelemetry.io/otel/trace v1.47.0
 	go.uber.org/zap v1.28.0
 )
 
@@ -87,7 +88,6 @@ require (
 	go.opentelemetry.io/otel/sdk v1.47.0 // indirect
 	go.opentelemetry.io/otel/sdk/log v1.47.0 // indirect
 	go.opentelemetry.io/otel/sdk/metric v1.47.0 // indirect
-	go.opentelemetry.io/otel/trace v1.47.0 // indirect
 	go.opentelemetry.io/proto/otlp v1.11.1 // indirect
 	go.uber.org/atomic v1.12.0 // indirect
 	go.uber.org/multierr v1.11.0 // indirect

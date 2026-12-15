@@ -37,6 +37,23 @@ func (r *router) uploadDocument(ctx *azugo.Context) {
 	if !r.documentsReady(ctx) {
 		return
 	}
+
+	// A person holds only a few uploads open at once; one over the limit is refused
+	// before the route reads its body (the wrapper in the router drops the rest of
+	// the body before the answer, so that the answer reaches the sender).
+	_, sess := sessionFromCtx(ctx)
+	who := ""
+	if sess != nil {
+		who = sess.Subject
+	}
+	if !r.uploadSlots.acquire(who) {
+		ctx.Log().Warn("a person's uploads are at the limit; the request was refused")
+		ctx.Error(uploadsBusy())
+
+		return
+	}
+	defer r.uploadSlots.release(who)
+
 	obo, ok := r.onBehalf(ctx)
 	if !ok {
 		return
@@ -47,7 +64,17 @@ func (r *router) uploadDocument(ctx *azugo.Context) {
 	// the form, so the raw body is not forwardable verbatim).
 	// Hold the whole request to the upload cap plus the multipart framing, before
 	// the form is first read; the framework answers 413 over it.
-	ctx.SetMaxBodySize(int(r.Config().DocumentUploadMaxBytes + multipartOverheadBytes))
+	limit := int(r.Config().DocumentUploadMaxBytes + multipartOverheadBytes)
+	ctx.SetMaxBodySize(limit)
+
+	// The body is read here, under the upload read deadline (FILE_READ_STALL,
+	// FILE_READ_MIN_RATE, FILE_READ_TIMEOUT), and the form is parsed from the bytes.
+	if err := r.readUploadBody(ctx, limit); err != nil {
+		ctx.Error(err)
+		closeAfter(ctx)
+
+		return
+	}
 
 	fh, err := ctx.Form.File("file")
 	if err != nil {

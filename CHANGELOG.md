@@ -9,12 +9,22 @@ A document's download is relayed as a stream, so a stored document of any size t
 
 **Deploy document-store v0.3.0 or later first:** on an older store a slow download is cut after about 10 seconds.
 
+**Before you deploy behind a proxy:** an upload can now take up to `FILE_READ_TIMEOUT` (10 minutes by default). A proxy in front of this service must allow a request to be read for that long, or it cuts a slow upload before this service does.
+
+### Added
+
+- **A large file uploads over a slow link.** `POST /api/portal/v1/documents` reads the request body itself, with a read deadline that moves while bytes arrive, instead of the server's 30 seconds for the whole request. The read has a window of `FILE_READ_STALL` (default 30 seconds); when at least `FILE_READ_MIN_RATE` (default 16384 bytes per second) times the window has arrived, a new window begins, never past `FILE_READ_TIMEOUT` (default 10 minutes) from the start of the read. A sender slower than that rate, or one that stops, is cut at the end of its window and answered `400`, as a body that cannot be read, and the connection is closed after the answer. A body is still held to its cap plus the multipart framing: one declared larger is refused `413` before any byte is read. Every other route, the public `POST /api/portal/v1/verify` included, keeps the server's 30 seconds.
+- **Three new settings:** `FILE_READ_TIMEOUT`, `FILE_READ_STALL` and `FILE_READ_MIN_RATE` (1 to 10485760). A value of zero, or one out of range, stops the service at start and names the setting.
+- **A person may have only a few document uploads open at once (`FILES_PER_PERSON`, default 2, 1 to 8).** `POST /api/portal/v1/documents` is counted in this process by the session's subject; a request over the limit is refused `429 err:files:busy` ("Too many files at once") with a `Retry-After` header of 5 seconds, and the rest of its body, up to the upload's cap plus its framing, is read and dropped first so that the answer reaches the sender and not a reset connection; when the body is announced larger, or cannot be read to its end, the answer is sent all the same and the connection is closed after it. The same holds for any other refusal of an upload made before its body is read. A slot is given back when the upload's handler returns. A value outside 1 to 8 stops the service at start. With more than one instance the limit is per instance. The public verify route keeps its own per-address limit.
+
 ### Changed
 
 - **`GET /api/portal/v1/documents/{id}/download` streams the document.** The bytes are copied from the document service to the browser as they arrive, with the service's `Content-Type`, `Content-Disposition` and `Content-Length`; the service no longer holds the whole document in memory first, and a document over 16 MiB is no longer refused. The call to the document service and the copy together are allowed 10 minutes.
 - **A download that is not the length the document service declared fails.** The service checks the length while it copies: if the document service's body ends early or runs on past its declared length, the connection to the browser is ended with fewer bytes than the length it was promised, so the browser's download fails, and the service logs an error line with the two lengths (never a name). A document service that declares no usable length is answered with `502` before the first byte. A refusal by the document service is relayed as before.
 - **`GET /api/portal/v1/documents/{id}/data-objects/{name}` streams the inner file the same way.** An inner original can be as large as a stored file; it is copied to the browser as it arrives under the same length check and the same 10 minutes, and is no longer refused above 16 MiB. The review purpose of the call is unchanged.
+- **Built with Go 1.27.5** (`go.mod`, the Dockerfile's `GO_VERSION`), for four advisories in the standard library (GO-2026-7038, GO-2026-7049, GO-2026-7051, GO-2026-7052); `golang.org/x/net` v0.64.0 and `golang.org/x/crypto` v0.60.0 (GO-2026-7051 in x/net).
 - **`go-authbyte` v0.49.0** (was v0.46.0). Its buffered calls now refuse an answer over 16 MiB and a body cut short, none of its calls follows a redirect any more, and the path rules of v0.48.0 apply to the calls this service signs. No other call of this service moves with it.
+- **`go-authbyte` v0.50.0** (was v0.49.0): the proof check honours `X-Forwarded-Proto` and `X-Forwarded-Host` only from a proxy the service trusts (`REVERSE_PROXY_TRUSTED_IPS`, judged on the connection's own peer).
 
 ### What a caller of this service may meet
 

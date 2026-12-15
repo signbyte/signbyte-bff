@@ -26,13 +26,20 @@ type router struct {
 
 	// verifyGate caps concurrent public verify requests per client IP.
 	verifyGate *inflightGate
+
+	// uploadSlots counts each person's open document uploads against FILES_PER_PERSON.
+	uploadSlots *uploadSlots
 }
 
 // Init registers all routes. The public edge is the cookie session: anonymous
 // login endpoints establish it; the rest require a valid session cookie and, on
 // state-changing requests, a matching anti-forgery token.
 func Init(a *portalapi.App) error {
-	r := &router{App: a, verifyGate: newInflightGate(a.Config().VerifyConcurrentPerIP)}
+	r := &router{
+		App:         a,
+		verifyGate:  newInflightGate(a.Config().VerifyConcurrentPerIP),
+		uploadSlots: newUploadSlots(a.Config().FilesPerPerson),
+	}
 
 	// Public liveness/readiness.
 	a.Get("/healthz", r.healthz)
@@ -86,7 +93,7 @@ func Init(a *portalapi.App) error {
 	authed.Get("/history", r.listHistory)
 	authed.Delete("/history/{chainRoot}", r.deleteHistory)
 
-	authed.Post("/documents", r.uploadDocument)
+	authed.Post("/documents", drainRefusedUpload(a.Config().DocumentUploadMaxBytes+multipartOverheadBytes, r.uploadDocument))
 	authed.Get("/documents", r.listDocuments)
 	authed.Get("/documents/{id}", r.getDocument)
 	authed.Get("/documents/{id}/chain", r.getDocumentChain)

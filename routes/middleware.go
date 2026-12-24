@@ -3,11 +3,8 @@ package routes
 import (
 	"azugo.io/azugo"
 	"github.com/valyala/fasthttp"
-	"go.uber.org/zap"
 
-	"github.com/gmb-lib/go-platform-kit/broker"
 	pkerrors "github.com/gmb-lib/go-platform-kit/errors"
-	"github.com/gmb-lib/go-sec-events/secevents"
 
 	"github.com/signbyte/signbyte-bff/session"
 )
@@ -18,12 +15,9 @@ const (
 	ctxSession   = "portal.session"
 )
 
-// csrfHeader is the header the browser must echo on state-changing requests.
-const csrfHeader = "X-CSRF-Token"
-
 // requireSession resolves the session cookie to the server-held session, failing
-// closed when it is absent or expired. On state-changing requests it also requires
-// the anti-forgery token to match the one minted for this session.
+// closed when it is absent or expired. A write another origin's page sent never
+// gets this far: the router refuses it first.
 func (r *router) requireSession() azugo.RequestHandlerFunc {
 	sessionCookie := r.Config().CookieName
 
@@ -46,40 +40,10 @@ func (r *router) requireSession() azugo.RequestHandlerFunc {
 				return
 			}
 
-			if stateChanging(string(ctx.Method())) {
-				if sess.CSRF == "" || ctx.Header.Get(csrfHeader) != sess.CSRF {
-					r.csrfDenied(ctx, sess)
-					ctx.Error(pkerrors.NewProblem("err:session:csrf",
-						pkerrors.WithStatus(fasthttp.StatusForbidden),
-						pkerrors.WithDetail("missing or invalid anti-forgery token")))
-
-					return
-				}
-			}
-
 			ctx.SetUserValue(ctxSessionID, sid)
 			ctx.SetUserValue(ctxSession, sess)
 			next(ctx)
 		}
-	}
-}
-
-// csrfDenied records the anti-forgery rejection as a typed security event: a
-// state-changing request arrived on a LIVE session without its anti-forgery
-// token, which is the cross-site request-forgery shape this gate exists to
-// refuse — an attack signal, unlike a plain expired-session 401 (the normal
-// re-login path, which stays a request log). Emission is best-effort; the
-// refusal itself never depends on it.
-func (r *router) csrfDenied(ctx *azugo.Context, sess *session.Session) {
-	sec := r.SecEvents()
-	if sec == nil {
-		return
-	}
-	if err := sec.AuthZDenied(ctx, secevents.Denial{
-		Actor:  broker.Actor{ID: sess.Subject, Type: "user"},
-		Reason: "anti-forgery token missing or mismatched on a state-changing request",
-	}); err != nil {
-		ctx.Log().Error("secevents denied emit failed", zap.Error(err))
 	}
 }
 

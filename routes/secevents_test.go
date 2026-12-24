@@ -37,41 +37,11 @@ func (s *captureSink) all() []*broker.Envelope {
 	return append([]*broker.Envelope(nil), s.events...)
 }
 
-// TestCSRFMismatchEmitsSecurityEvent proves the anti-forgery rejection leaves a
-// typed authz.denied event naming the session's subject — the one refusal shape
-// only this boundary can classify as a cross-site request-forgery signal.
-func TestCSRFMismatchEmitsSecurityEvent(t *testing.T) {
-	app := api.TestApp(t)
-	qt.Assert(t, qt.IsNil(Init(app)))
+// capturingEdge is the edge with a logged-in session ("test-sid"), a document
+// service that bundles, and every security event captured.
+func capturingEdge(t *testing.T) (*azugo.TestApp, *captureSink) {
+	t.Helper()
 
-	sink := &captureSink{}
-	app.SetSecEvents(secevents.NewEmitter(sink))
-
-	ta := loggedIn(t, app)
-	ta.Start(t)
-	defer ta.Stop()
-
-	tc := ta.TestClient()
-	resp, err := tc.Post("/api/portal/v1/documents/bundle", []byte(`{"sourceIds":["s1"]}`),
-		tc.WithCookie("portal_session", "test-sid"),
-		tc.WithHeader("X-CSRF-Token", "wrong-token"),
-		tc.WithHeader("Content-Type", "application/json"),
-	)
-	qt.Assert(t, qt.IsNil(err))
-	qt.Assert(t, qt.Equals(resp.StatusCode(), fasthttp.StatusForbidden))
-	fasthttp.ReleaseResponse(resp)
-
-	events := sink.all()
-	qt.Assert(t, qt.Equals(len(events), 1))
-	qt.Check(t, qt.Equals(events[0].EventType, secevents.EventAuthZDenied))
-	qt.Assert(t, qt.IsNotNil(events[0].Actor))
-	qt.Check(t, qt.Equals(events[0].Actor.ID, "user-1"))
-	qt.Check(t, qt.Equals(events[0].Actor.Type, "user"))
-}
-
-// TestMutationWithTokenEmitsNoSecurityEvent is the control: an authorized
-// state-changing call emits nothing, so the event cannot be ambient noise.
-func TestMutationWithTokenEmitsNoSecurityEvent(t *testing.T) {
 	app := api.TestApp(t)
 	qt.Assert(t, qt.IsNil(Init(app)))
 	app.SetDocuments(clients.NewDocuments(
@@ -84,12 +54,69 @@ func TestMutationWithTokenEmitsNoSecurityEvent(t *testing.T) {
 
 	ta := loggedIn(t, app)
 	ta.Start(t)
-	defer ta.Stop()
+	t.Cleanup(ta.Stop)
 
+	return ta, sink
+}
+
+// A write another origin's page sent with the cookie of a live session leaves one
+// edge-block event naming the route, on a route behind the session and on the
+// public ones alike.
+func TestARefusedCrossOriginWriteEmitsOneSecurityEvent(t *testing.T) {
+	for _, path := range []string{
+		"/api/portal/v1/documents/bundle",
+		"/api/portal/v1/login/start",
+		"/api/portal/v1/verify",
+	} {
+		t.Run(path, func(t *testing.T) {
+			ta, sink := capturingEdge(t)
+			tc := ta.TestClient()
+
+			resp, err := tc.Post(path, []byte(`{}`),
+				tc.WithCookie("portal_session", "test-sid"),
+				tc.WithHeader("Sec-Fetch-Site", "same-site"),
+			)
+			qt.Assert(t, qt.IsNil(err))
+			qt.Assert(t, qt.Equals(resp.StatusCode(), fasthttp.StatusForbidden))
+			fasthttp.ReleaseResponse(resp)
+
+			events := sink.all()
+			qt.Assert(t, qt.HasLen(events, 1))
+			qt.Check(t, qt.Equals(events[0].EventType, secevents.EventEdgeBlock))
+			qt.Check(t, qt.Equals(events[0].Attributes[secevents.AttrRule], any("cross_origin_write")))
+			qt.Check(t, qt.Equals(events[0].Attributes[secevents.AttrReason],
+				any("write sent by a page of another origin with a session cookie (POST "+path+")")))
+		})
+	}
+}
+
+// A refused write with no live session behind it leaves no event: anyone can send
+// one, with any cookie they like.
+func TestARefusedWriteWithNoLiveSessionLeavesNoEvent(t *testing.T) {
+	ta, sink := capturingEdge(t)
 	tc := ta.TestClient()
+	cross := tc.WithHeader("Sec-Fetch-Site", "cross-site")
+
+	for _, opts := range [][]azugo.TestClientOption{{cross}, {cross, tc.WithCookie("portal_session", "invented")}} {
+		resp, err := tc.Post("/api/portal/v1/documents/bundle", []byte(`{}`), opts...)
+		qt.Assert(t, qt.IsNil(err))
+		qt.Check(t, qt.Equals(resp.StatusCode(), fasthttp.StatusForbidden))
+		fasthttp.ReleaseResponse(resp)
+	}
+
+	qt.Check(t, qt.HasLen(sink.all(), 0))
+}
+
+// TestOwnMutationEmitsNoSecurityEvent is the control: the application's own
+// state-changing call is served and emits nothing, so the event cannot be ambient
+// noise.
+func TestOwnMutationEmitsNoSecurityEvent(t *testing.T) {
+	ta, sink := capturingEdge(t)
+	tc := ta.TestClient()
+
 	resp, err := tc.Post("/api/portal/v1/documents/bundle", []byte(`{"sourceIds":["s1","s2"]}`),
 		tc.WithCookie("portal_session", "test-sid"),
-		tc.WithHeader("X-CSRF-Token", "test-csrf"),
+		tc.WithHeader("Sec-Fetch-Site", "same-origin"),
 		tc.WithHeader("Content-Type", "application/json"),
 	)
 	qt.Assert(t, qt.IsNil(err))

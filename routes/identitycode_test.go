@@ -46,9 +46,9 @@ func createEnvelopeBody(t *testing.T, body string) (int, string) {
 	}}
 	app.SetEnvelope(clients.NewEnvelope(doer, "http://envelope:8080", "svc:envelope"))
 
-	const sid, csrf = "invite-sid", "invite-csrf"
+	const sid = "invite-sid"
 	qt.Assert(t, qt.IsNil(app.Sessions().PutSession(context.Background(), sid, &session.Session{
-		Subject: "user-1", AccessToken: fakeAccessToken(testIDCodeLV(1)), AccessExpiry: 1 << 62, CSRF: csrf,
+		Subject: "user-1", AccessToken: fakeAccessToken(testIDCodeLV(1)), AccessExpiry: 1 << 62,
 	})))
 
 	ta := azugo.NewTestApp(app.App)
@@ -57,7 +57,7 @@ func createEnvelopeBody(t *testing.T, body string) (int, string) {
 
 	tc := ta.TestClient()
 	resp, err := tc.Post("/api/portal/v1/envelopes", []byte(body),
-		tc.WithCookie("portal_session", sid), tc.WithHeader("X-CSRF-Token", csrf))
+		tc.WithCookie("portal_session", sid))
 	qt.Assert(t, qt.IsNil(err))
 	status := resp.StatusCode()
 	responseBody := string(resp.Body())
@@ -137,9 +137,9 @@ func TestAddSlotAppliesTheSameInviteRule(t *testing.T) {
 	}}
 	app.SetEnvelope(clients.NewEnvelope(doer, "http://envelope:8080", "svc:envelope"))
 
-	const sid, csrf = "addslot-sid", "addslot-csrf"
+	const sid = "addslot-sid"
 	qt.Assert(t, qt.IsNil(app.Sessions().PutSession(context.Background(), sid, &session.Session{
-		Subject: "user-1", AccessToken: fakeAccessToken(testIDCodeLV(1)), AccessExpiry: 1 << 62, CSRF: csrf,
+		Subject: "user-1", AccessToken: fakeAccessToken(testIDCodeLV(1)), AccessExpiry: 1 << 62,
 	})))
 
 	ta := azugo.NewTestApp(app.App)
@@ -149,14 +149,14 @@ func TestAddSlotAppliesTheSameInviteRule(t *testing.T) {
 	tc := ta.TestClient()
 	resp, err := tc.Post("/api/portal/v1/envelopes/env-1/slots",
 		[]byte(`{"orderIndex":1,"identityRef":"`+strings.Repeat("3", 11)+`"}`),
-		tc.WithCookie("portal_session", sid), tc.WithHeader("X-CSRF-Token", csrf))
+		tc.WithCookie("portal_session", sid))
 	qt.Assert(t, qt.IsNil(err))
 	qt.Check(t, qt.Equals(resp.StatusCode(), fasthttp.StatusUnprocessableEntity))
 	fasthttp.ReleaseResponse(resp)
 
 	resp, err = tc.Post("/api/portal/v1/envelopes/env-1/slots",
 		[]byte(`{"orderIndex":1,"identityRef":"`+testIDCodeLVAsWritten(3)+`","country":"LV"}`),
-		tc.WithCookie("portal_session", sid), tc.WithHeader("X-CSRF-Token", csrf))
+		tc.WithCookie("portal_session", sid))
 	qt.Assert(t, qt.IsNil(err))
 	qt.Assert(t, qt.Equals(resp.StatusCode(), fasthttp.StatusCreated))
 	fasthttp.ReleaseResponse(resp)
@@ -181,9 +181,9 @@ func TestYouMarkerMatchesAcrossSpellings(t *testing.T) {
 	}}
 	app.SetEnvelope(clients.NewEnvelope(doer, "http://envelope:8080", "svc:envelope"))
 
-	const sid, csrf = "spelling-sid", "spelling-csrf"
+	const sid = "spelling-sid"
 	qt.Assert(t, qt.IsNil(app.Sessions().PutSession(context.Background(), sid, &session.Session{
-		Subject: "user-2", AccessToken: fakeAccessToken(testIDCodeLV(9)), AccessExpiry: 1 << 62, CSRF: csrf,
+		Subject: "user-2", AccessToken: fakeAccessToken(testIDCodeLV(9)), AccessExpiry: 1 << 62,
 	})))
 
 	ta := azugo.NewTestApp(app.App)
@@ -218,9 +218,9 @@ func TestYouMarkerMatchesWhenTheTokenCarriesTheOtherSpelling(t *testing.T) {
 	}}
 	app.SetEnvelope(clients.NewEnvelope(doer, "http://envelope:8080", "svc:envelope"))
 
-	const sid, csrf = "token-spelling-sid", "token-spelling-csrf"
+	const sid = "token-spelling-sid"
 	qt.Assert(t, qt.IsNil(app.Sessions().PutSession(context.Background(), sid, &session.Session{
-		Subject: "user-2", AccessToken: fakeAccessToken(testIDCodeLVAsWritten(9)), AccessExpiry: 1 << 62, CSRF: csrf,
+		Subject: "user-2", AccessToken: fakeAccessToken(testIDCodeLVAsWritten(9)), AccessExpiry: 1 << 62,
 	})))
 
 	ta := azugo.NewTestApp(app.App)
@@ -287,9 +287,9 @@ func TestAddSlotRefusesAnOrganisationToo(t *testing.T) {
 	}}
 	app.SetEnvelope(clients.NewEnvelope(doer, "http://envelope:8080", "svc:envelope"))
 
-	const sid, csrf = "seal-sid", "seal-csrf"
+	const sid = "seal-sid"
 	qt.Assert(t, qt.IsNil(app.Sessions().PutSession(context.Background(), sid, &session.Session{
-		Subject: "user-1", AccessToken: fakeAccessToken(testIDCodeLV(1)), AccessExpiry: 1 << 62, CSRF: csrf,
+		Subject: "user-1", AccessToken: fakeAccessToken(testIDCodeLV(1)), AccessExpiry: 1 << 62,
 	})))
 
 	ta := azugo.NewTestApp(app.App)
@@ -299,7 +299,7 @@ func TestAddSlotRefusesAnOrganisationToo(t *testing.T) {
 	tc := ta.TestClient()
 	resp, err := tc.Post("/api/portal/v1/envelopes/env-1/slots",
 		[]byte(`{"orderIndex":1,"identityRef":"NTRLV-`+strings.Repeat("6", 11)+`"}`),
-		tc.WithCookie("portal_session", sid), tc.WithHeader("X-CSRF-Token", csrf))
+		tc.WithCookie("portal_session", sid))
 	qt.Assert(t, qt.IsNil(err))
 	qt.Check(t, qt.Equals(resp.StatusCode(), fasthttp.StatusUnprocessableEntity))
 	fasthttp.ReleaseResponse(resp)

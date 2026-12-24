@@ -36,19 +36,18 @@ func signApp(t *testing.T) (*api.App, *routingDoer) {
 	return app, doer
 }
 
-func putCapabilitySession(t *testing.T, app *api.App, sid, csrf string, caps *session.Capabilities) {
+func putCapabilitySession(t *testing.T, app *api.App, sid string, caps *session.Capabilities) {
 	t.Helper()
 	err := app.Sessions().PutSession(context.Background(), sid, &session.Session{
 		Subject:      "user-1",
 		AccessToken:  "tok",
 		AccessExpiry: 1 << 62,
-		CSRF:         csrf,
 		Capabilities: caps,
 	})
 	qt.Assert(t, qt.IsNil(err))
 }
 
-func postSign(t *testing.T, app *api.App, sid, csrf string, body map[string]any) {
+func postSign(t *testing.T, app *api.App, sid string, body map[string]any) {
 	t.Helper()
 	ta := azugo.NewTestApp(app.App)
 	ta.Start(t)
@@ -57,7 +56,6 @@ func postSign(t *testing.T, app *api.App, sid, csrf string, body map[string]any)
 	tc := ta.TestClient()
 	resp, err := tc.PostJSON("/api/portal/v1/envelopes/env-1/slots/s-1/sign", body,
 		tc.WithCookie("portal_session", sid),
-		tc.WithHeader("X-CSRF-Token", csrf),
 	)
 	qt.Assert(t, qt.IsNil(err))
 	qt.Assert(t, qt.Equals(resp.StatusCode(), fasthttp.StatusCreated))
@@ -69,15 +67,15 @@ func postSign(t *testing.T, app *api.App, sid, csrf string, body map[string]any)
 // its own identity-resolution leg.
 func TestSignSlotRedirectThreadsCapabilities(t *testing.T) {
 	app, doer := signApp(t)
-	const sid, csrf = "caps-sid", "caps-csrf"
-	putCapabilitySession(t, app, sid, csrf, &session.Capabilities{
+	const sid = "caps-sid"
+	putCapabilitySession(t, app, sid, &session.Capabilities{
 		SignIdentityID:     "id-serverid-sign",
 		SigningCertificate: "MIIsignCaptured",
 		AuthCertificate:    "MIIauthCaptured",
 		SealsKnown:         true,
 	})
 
-	postSign(t, app, sid, csrf, map[string]any{
+	postSign(t, app, sid, map[string]any{
 		"documentId": "doc-1", "flow": "eparakstsMobile", "sigFormat": "XAdES"})
 
 	var sent clients.BeginInput
@@ -91,10 +89,10 @@ func TestSignSlotRedirectThreadsCapabilities(t *testing.T) {
 // fallback: no capabilities on the session, no identity fields on the wire.
 func TestSignSlotRedirectWithoutCapabilitiesUnchanged(t *testing.T) {
 	app, doer := signApp(t)
-	const sid, csrf = "nocaps-sid", "nocaps-csrf"
-	putCapabilitySession(t, app, sid, csrf, nil)
+	const sid = "nocaps-sid"
+	putCapabilitySession(t, app, sid, nil)
 
-	postSign(t, app, sid, csrf, map[string]any{
+	postSign(t, app, sid, map[string]any{
 		"documentId": "doc-1", "flow": "eparakstsMobile", "sigFormat": "XAdES"})
 
 	var sent clients.BeginInput
@@ -109,8 +107,8 @@ func TestSignSlotRedirectWithoutCapabilitiesUnchanged(t *testing.T) {
 // pick for the provider's own disambiguation.
 func TestSignSlotEsealThreadsPickedSeal(t *testing.T) {
 	app, doer := signApp(t)
-	const sid, csrf = "seal-sid", "seal-csrf"
-	putCapabilitySession(t, app, sid, csrf, &session.Capabilities{
+	const sid = "seal-sid"
+	putCapabilitySession(t, app, sid, &session.Capabilities{
 		SignIdentityID:     "id-serverid-sign",
 		SigningCertificate: "MIIsignPersonal",
 		AuthCertificate:    "MIIauthCaptured",
@@ -121,7 +119,7 @@ func TestSignSlotEsealThreadsPickedSeal(t *testing.T) {
 		},
 	})
 
-	postSign(t, app, sid, csrf, map[string]any{
+	postSign(t, app, sid, map[string]any{
 		"documentId": "doc-1", "flow": "eparakstsMobileEseal", "sigFormat": "XAdES", "sealId": "id-seal-2"})
 
 	var sent clients.BeginInput
@@ -135,8 +133,8 @@ func TestSignSlotEsealThreadsPickedSeal(t *testing.T) {
 // TestSignSlotEsealSingleSealAutoPicks proves one seal needs no pick.
 func TestSignSlotEsealSingleSealAutoPicks(t *testing.T) {
 	app, doer := signApp(t)
-	const sid, csrf = "seal1-sid", "seal1-csrf"
-	putCapabilitySession(t, app, sid, csrf, &session.Capabilities{
+	const sid = "seal1-sid"
+	putCapabilitySession(t, app, sid, &session.Capabilities{
 		AuthCertificate: "MIIauthCaptured",
 		SealsKnown:      true,
 		Seals: []session.Seal{
@@ -144,7 +142,7 @@ func TestSignSlotEsealSingleSealAutoPicks(t *testing.T) {
 		},
 	})
 
-	postSign(t, app, sid, csrf, map[string]any{
+	postSign(t, app, sid, map[string]any{
 		"documentId": "doc-1", "flow": "eparakstsMobileEseal", "sigFormat": "XAdES"})
 
 	var sent clients.BeginInput
@@ -186,8 +184,8 @@ func TestArchiveTimestampThreadsSessionAuthCert(t *testing.T) {
 	}}
 	app.SetSignflow(clients.NewSignflow(doer, "http://signflow:8080", "svc:signflow"))
 
-	const sid, csrf = "arch-sid", "arch-csrf"
-	putCapabilitySession(t, app, sid, csrf, &session.Capabilities{
+	const sid = "arch-sid"
+	putCapabilitySession(t, app, sid, &session.Capabilities{
 		AuthCertificate: "MIIauthCaptured", SealsKnown: true,
 	})
 
@@ -198,7 +196,6 @@ func TestArchiveTimestampThreadsSessionAuthCert(t *testing.T) {
 	tc := ta.TestClient()
 	resp, err := tc.PostJSON("/api/portal/v1/documents/doc-1/archive-timestamp", map[string]any{},
 		tc.WithCookie("portal_session", sid),
-		tc.WithHeader("X-CSRF-Token", csrf),
 	)
 	qt.Assert(t, qt.IsNil(err))
 	qt.Assert(t, qt.Equals(resp.StatusCode(), fasthttp.StatusOK))
@@ -224,8 +221,8 @@ func TestArchiveTimestampWithoutCertRefusesBeforeUpstream(t *testing.T) {
 	doer := &routingDoer{}
 	app.SetSignflow(clients.NewSignflow(doer, "http://signflow:8080", "svc:signflow"))
 
-	const sid, csrf = "arch-nocert-sid", "arch-nocert-csrf"
-	putCapabilitySession(t, app, sid, csrf, nil)
+	const sid = "arch-nocert-sid"
+	putCapabilitySession(t, app, sid, nil)
 
 	ta := azugo.NewTestApp(app.App)
 	ta.Start(t)
@@ -234,7 +231,6 @@ func TestArchiveTimestampWithoutCertRefusesBeforeUpstream(t *testing.T) {
 	tc := ta.TestClient()
 	resp, err := tc.PostJSON("/api/portal/v1/documents/doc-1/archive-timestamp", map[string]any{},
 		tc.WithCookie("portal_session", sid),
-		tc.WithHeader("X-CSRF-Token", csrf),
 	)
 	qt.Assert(t, qt.IsNil(err))
 	qt.Assert(t, qt.Equals(resp.StatusCode(), fasthttp.StatusConflict))

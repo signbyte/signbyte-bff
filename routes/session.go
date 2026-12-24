@@ -24,10 +24,6 @@ var methodNames = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9]{0,63}( [A-Za-z][A-Za-
 // refreshLeeway refreshes the access token this long before it expires.
 const refreshLeeway = 30 * time.Second
 
-// csrfCookieName is the app-readable cookie carrying the anti-forgery token the
-// app must echo back in the request header.
-const csrfCookieName = "portal_csrf"
-
 // loginStart begins a login: it mints a fresh signing-bound key + proof-key
 // verifier + state, parks them server-side under the state bound to this browser
 // (the sign-in cookie), and returns the Auth Service authorization URL for the
@@ -206,7 +202,7 @@ func (r *router) loginCallback(ctx *azugo.Context) {
 		return
 	}
 
-	// A sign-in mints a new session id + anti-forgery token.
+	// A sign-in mints a new session id.
 	if err := r.establishSession(ctx, flow.Key, tokens); err != nil {
 		r.fail(ctx, err)
 
@@ -234,16 +230,12 @@ func (r *router) exchangeFlow(ctx *azugo.Context, key *ecdsa.PrivateKey, code st
 }
 
 // establishSession mints a new cookie session from a freshly issued token set,
-// keyed to the per-session signing-bound key, and sets the browser cookies (the
-// http-only session id + the readable anti-forgery token), keeping the signing
-// capabilities the Auth Service returned with the tokens (a card sign-in's carry
-// the card's authentication certificate).
+// keyed to the per-session signing-bound key, and sets the browser's session
+// cookie (the http-only session id), keeping the signing capabilities the Auth
+// Service returned with the tokens (a card sign-in's carry the card's
+// authentication certificate).
 func (r *router) establishSession(ctx *azugo.Context, keyEnc string, tokens *asclient.Tokens) error {
 	sid, err := asclient.RandomToken(32)
-	if err != nil {
-		return err
-	}
-	csrf, err := asclient.RandomToken(32)
 	if err != nil {
 		return err
 	}
@@ -251,7 +243,6 @@ func (r *router) establishSession(ctx *azugo.Context, keyEnc string, tokens *asc
 	sess := &session.Session{
 		Key:          keyEnc,
 		RefreshToken: tokens.RefreshToken,
-		CSRF:         csrf,
 		Subject:      asclient.SubjectFromToken(tokens.AccessToken),
 		Capabilities: capabilitiesFromTokens(tokens),
 	}
@@ -260,7 +251,7 @@ func (r *router) establishSession(ctx *azugo.Context, keyEnc string, tokens *asc
 		return err
 	}
 
-	setSessionCookies(ctx, r.Config().CookieName, sid, csrf)
+	setSessionCookies(ctx, r.Config().CookieName, sid)
 
 	return nil
 }

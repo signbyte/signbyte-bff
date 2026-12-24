@@ -39,9 +39,9 @@ func TestTheStepUpIsGone(t *testing.T) {
 	qt.Assert(t, qt.IsNil(err))
 	stored, err := session.MarshalKey(key)
 	qt.Assert(t, qt.IsNil(err))
-	const sid, csrf = "sid-1", "csrf-1"
+	const sid = "sid-1"
 	qt.Assert(t, qt.IsNil(app.Sessions().PutSession(context.Background(), sid, &session.Session{
-		Subject: "user-1", AccessToken: "tok", AccessExpiry: 1 << 62, CSRF: csrf,
+		Subject: "user-1", AccessToken: "tok", AccessExpiry: 1 << 62,
 		RefreshToken: "refresh-1", Key: stored,
 	})))
 
@@ -52,7 +52,6 @@ func TestTheStepUpIsGone(t *testing.T) {
 	tc := ta.TestClient()
 	resp, err := tc.PostJSON("/api/portal/v1/step-up", map[string]any{"method": "eparakstsMobile"},
 		tc.WithCookie("portal_session", sid),
-		tc.WithHeader("X-CSRF-Token", csrf),
 	)
 	qt.Assert(t, qt.IsNil(err))
 	qt.Check(t, qt.Equals(resp.StatusCode(), fasthttp.StatusNotFound))
@@ -75,7 +74,7 @@ func TestAnElevationParkedBeforeTheUpgradeRaisesNothing(t *testing.T) {
 	bound := ta.TestClient().WithCookie(signInCookieName, testBinding)
 
 	const sid = "sid-elevated"
-	before := &session.Session{Subject: "user-1", AccessToken: "old", AccessExpiry: 1 << 62, CSRF: "csrf-1", RefreshToken: "refresh-0"}
+	before := &session.Session{Subject: "user-1", AccessToken: "old", AccessExpiry: 1 << 62, RefreshToken: "refresh-0"}
 	qt.Assert(t, qt.IsNil(app.Sessions().PutSession(context.Background(), sid, before)))
 
 	// The record as the earlier release stored it.

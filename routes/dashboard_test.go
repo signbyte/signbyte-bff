@@ -37,7 +37,7 @@ func TestDashboardSubtractsEnvelopeCoveredChains(t *testing.T) {
 	app.SetDocuments(clients.NewDocuments(doer, "http://document:8080", "svc:document"))
 
 	const sid = "dash-sid"
-	putSession(t, app, sid, "dash-csrf")
+	putSession(t, app, sid)
 
 	ta := azugo.NewTestApp(app.App)
 	ta.Start(t)
@@ -91,7 +91,7 @@ func TestDashboardSubtractsSigningTaskCoveredChains(t *testing.T) {
 	app.SetDocuments(clients.NewDocuments(doer, "http://document:8080", "svc:document"))
 
 	const sid = "dash-cosigner-sid"
-	putSession(t, app, sid, "dash-csrf")
+	putSession(t, app, sid)
 
 	ta := azugo.NewTestApp(app.App)
 	ta.Start(t)
@@ -151,7 +151,7 @@ func TestDashboardKeepsOnlyTheLatestEnvelopePerDocument(t *testing.T) {
 	app.SetDocuments(clients.NewDocuments(doer, "http://document:8080", "svc:document"))
 
 	const sid = "dash-latest-sid"
-	putSession(t, app, sid, "dash-latest-csrf")
+	putSession(t, app, sid)
 
 	ta := azugo.NewTestApp(app.App)
 	ta.Start(t)
@@ -208,7 +208,7 @@ func TestDashboardEnvelopeCarriesSoonestDocumentRetention(t *testing.T) {
 	app.SetDocuments(clients.NewDocuments(doer, "http://document:8080", "svc:document"))
 
 	const sid = "dash-ttl-sid"
-	putSession(t, app, sid, "dash-ttl-csrf")
+	putSession(t, app, sid)
 
 	ta := azugo.NewTestApp(app.App)
 	ta.Start(t)
@@ -272,7 +272,7 @@ func TestDashboardDropsTerminalEnvelopesOverDestroyedChains(t *testing.T) {
 	app.SetDocuments(clients.NewDocuments(doer, "http://document:8080", "svc:document"))
 
 	const sid = "dash-destroyed-sid"
-	putSession(t, app, sid, "dash-csrf")
+	putSession(t, app, sid)
 
 	ta := azugo.NewTestApp(app.App)
 	ta.Start(t)

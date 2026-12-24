@@ -349,9 +349,9 @@ func logoutAgainst(t *testing.T, status int) (response.Logout, []revokeCall, boo
 	accessToken := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"none"}`)) + "." +
 		base64.RawURLEncoding.EncodeToString(claims) + ".sig"
 
-	const sid, csrf = "sid-logout", "csrf-logout"
+	const sid = "sid-logout"
 	qt.Assert(t, qt.IsNil(app.Sessions().PutSession(context.Background(), sid, &session.Session{
-		Subject: "user-1", AccessToken: accessToken, AccessExpiry: 1 << 62, CSRF: csrf,
+		Subject: "user-1", AccessToken: accessToken, AccessExpiry: 1 << 62,
 		RefreshToken: "refresh-handle-9", Key: stored,
 	})))
 
@@ -362,7 +362,6 @@ func logoutAgainst(t *testing.T, status int) (response.Logout, []revokeCall, boo
 	tc := ta.TestClient()
 	resp, err := tc.PostJSON("/api/portal/v1/logout", map[string]any{},
 		tc.WithCookie("portal_session", sid),
-		tc.WithHeader("X-CSRF-Token", csrf),
 	)
 	qt.Assert(t, qt.IsNil(err))
 	qt.Assert(t, qt.Equals(resp.StatusCode(), fasthttp.StatusOK))

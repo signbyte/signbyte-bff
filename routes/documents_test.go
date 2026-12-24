@@ -107,7 +107,6 @@ func TestDocumentMetadataThroughBFF(t *testing.T) {
 		Subject:      "user-1",
 		AccessToken:  "tok",
 		AccessExpiry: 1 << 62, // far future → no refresh attempted in-test
-		CSRF:         "test-csrf",
 	})
 	qt.Assert(t, qt.IsNil(err))
 
@@ -142,7 +141,6 @@ func TestDocumentListThroughBFF(t *testing.T) {
 		Subject:      "user-1",
 		AccessToken:  "tok",
 		AccessExpiry: 1 << 62, // far future → no refresh attempted in-test
-		CSRF:         "test-csrf",
 	})
 	qt.Assert(t, qt.IsNil(err))
 
@@ -178,7 +176,6 @@ func TestBundleDocumentsThroughBFF(t *testing.T) {
 	tc := ta.TestClient()
 	resp, err := tc.Post("/api/portal/v1/documents/bundle", []byte(`{"sourceIds":["s1","s2"]}`),
 		tc.WithCookie("portal_session", "test-sid"),
-		tc.WithHeader("X-CSRF-Token", "test-csrf"),
 		tc.WithHeader("Content-Type", "application/json"),
 	)
 	qt.Assert(t, qt.IsNil(err))
@@ -208,7 +205,6 @@ func TestRebundleDocumentThroughBFF(t *testing.T) {
 	resp, err := tc.Post("/api/portal/v1/documents/cont-1/rebundle",
 		[]byte(`{"entries":[{"name":"a.pdf"},{"sourceId":"s3"}]}`),
 		tc.WithCookie("portal_session", "test-sid"),
-		tc.WithHeader("X-CSRF-Token", "test-csrf"),
 		tc.WithHeader("Content-Type", "application/json"),
 	)
 	qt.Assert(t, qt.IsNil(err))
@@ -276,7 +272,6 @@ func TestDocumentDownloadRecordsAccess(t *testing.T) {
 		Subject:      "user-1",
 		AccessToken:  "tok",
 		AccessExpiry: 1 << 62, // far future → no refresh attempted in-test
-		CSRF:         "test-csrf",
 	})
 	qt.Assert(t, qt.IsNil(err))
 
@@ -314,7 +309,7 @@ func TestDocumentNotConfigured(t *testing.T) {
 
 	const sid = "notconf-sid"
 	err := app.Sessions().PutSession(context.Background(), sid, &session.Session{
-		Subject: "user-1", AccessToken: "tok", AccessExpiry: 1 << 62, CSRF: "notconf-csrf",
+		Subject: "user-1", AccessToken: "tok", AccessExpiry: 1 << 62,
 	})
 	qt.Assert(t, qt.IsNil(err))
 
@@ -341,7 +336,7 @@ func TestOnBehalfRefreshFailureUnauthorized(t *testing.T) {
 	const sid = "expired-sid"
 	err := app.Sessions().PutSession(context.Background(), sid, &session.Session{
 		Subject: "user-1", AccessToken: "tok", AccessExpiry: 1, // already expired
-		RefreshToken: "refresh-1", Key: "", CSRF: "expired-csrf",
+		RefreshToken: "refresh-1", Key: "",
 	})
 	qt.Assert(t, qt.IsNil(err))
 
@@ -365,9 +360,9 @@ func TestUploadDocumentThroughBFF(t *testing.T) {
 		`{"id":"doc-1","filename":"lease.pdf","mime":"application/pdf","contentHash":"abc","size":11}`)}
 	app.SetDocuments(clients.NewDocuments(doer, "http://document:8080", "svc:document"))
 
-	const sid, csrf = "upload-sid", "upload-csrf"
+	const sid = "upload-sid"
 	err := app.Sessions().PutSession(context.Background(), sid, &session.Session{
-		Subject: "user-1", AccessToken: "tok", AccessExpiry: 1 << 62, CSRF: csrf,
+		Subject: "user-1", AccessToken: "tok", AccessExpiry: 1 << 62,
 	})
 	qt.Assert(t, qt.IsNil(err))
 
@@ -380,7 +375,6 @@ func TestUploadDocumentThroughBFF(t *testing.T) {
 	tc := ta.TestClient()
 	resp, err := tc.Post("/api/portal/v1/documents", body,
 		tc.WithCookie("portal_session", sid),
-		tc.WithHeader("X-CSRF-Token", csrf),
 		tc.WithHeader("Content-Type", contentType),
 	)
 	qt.Assert(t, qt.IsNil(err))
@@ -407,9 +401,9 @@ func uploadAt(t *testing.T, body []byte, contentType string) (*fasthttp.Response
 		`{"id":"doc-1","filename":"big.bin","mime":"application/pdf","contentHash":"abc","size":1}`)}
 	app.SetDocuments(clients.NewDocuments(doer, "http://document:8080", "svc:document"))
 
-	const sid, csrf = "uploadsize-sid", "uploadsize-csrf"
+	const sid = "uploadsize-sid"
 	err := app.Sessions().PutSession(context.Background(), sid, &session.Session{
-		Subject: "user-1", AccessToken: "tok", AccessExpiry: 1 << 62, CSRF: csrf,
+		Subject: "user-1", AccessToken: "tok", AccessExpiry: 1 << 62,
 	})
 	qt.Assert(t, qt.IsNil(err))
 
@@ -420,7 +414,6 @@ func uploadAt(t *testing.T, body []byte, contentType string) (*fasthttp.Response
 	tc := ta.TestClient()
 	resp, err := tc.Post("/api/portal/v1/documents", body,
 		tc.WithCookie("portal_session", sid),
-		tc.WithHeader("X-CSRF-Token", csrf),
 		tc.WithHeader("Content-Type", contentType),
 	)
 	qt.Assert(t, qt.IsNil(err))
@@ -465,9 +458,9 @@ func TestUploadDocumentMissingFileRejected(t *testing.T) {
 	doer := &stubDoer{status: fasthttp.StatusCreated, body: []byte(`{}`)}
 	app.SetDocuments(clients.NewDocuments(doer, "http://document:8080", "svc:document"))
 
-	const sid, csrf = "uploadmiss-sid", "uploadmiss-csrf"
+	const sid = "uploadmiss-sid"
 	err := app.Sessions().PutSession(context.Background(), sid, &session.Session{
-		Subject: "user-1", AccessToken: "tok", AccessExpiry: 1 << 62, CSRF: csrf,
+		Subject: "user-1", AccessToken: "tok", AccessExpiry: 1 << 62,
 	})
 	qt.Assert(t, qt.IsNil(err))
 
@@ -481,7 +474,6 @@ func TestUploadDocumentMissingFileRejected(t *testing.T) {
 	tc := ta.TestClient()
 	resp, err := tc.Post("/api/portal/v1/documents", body,
 		tc.WithCookie("portal_session", sid),
-		tc.WithHeader("X-CSRF-Token", csrf),
 		tc.WithHeader("Content-Type", contentType),
 	)
 	qt.Assert(t, qt.IsNil(err))
@@ -500,9 +492,9 @@ func TestUploadDocumentUpstreamErrorRelayed(t *testing.T) {
 		"http://document:8080", "svc:document",
 	))
 
-	const sid, csrf = "uploaderr-sid", "uploaderr-csrf"
+	const sid = "uploaderr-sid"
 	err := app.Sessions().PutSession(context.Background(), sid, &session.Session{
-		Subject: "user-1", AccessToken: "tok", AccessExpiry: 1 << 62, CSRF: csrf,
+		Subject: "user-1", AccessToken: "tok", AccessExpiry: 1 << 62,
 	})
 	qt.Assert(t, qt.IsNil(err))
 
@@ -515,7 +507,6 @@ func TestUploadDocumentUpstreamErrorRelayed(t *testing.T) {
 	tc := ta.TestClient()
 	resp, err := tc.Post("/api/portal/v1/documents", body,
 		tc.WithCookie("portal_session", sid),
-		tc.WithHeader("X-CSRF-Token", csrf),
 		tc.WithHeader("Content-Type", contentType),
 	)
 	qt.Assert(t, qt.IsNil(err))
@@ -533,9 +524,9 @@ func TestDeleteDocumentThroughBFF(t *testing.T) {
 		"http://document:8080", "svc:document",
 	))
 
-	const sid, csrf = "delete-sid", "delete-csrf"
+	const sid = "delete-sid"
 	err := app.Sessions().PutSession(context.Background(), sid, &session.Session{
-		Subject: "user-1", AccessToken: "tok", AccessExpiry: 1 << 62, CSRF: csrf,
+		Subject: "user-1", AccessToken: "tok", AccessExpiry: 1 << 62,
 	})
 	qt.Assert(t, qt.IsNil(err))
 
@@ -546,7 +537,6 @@ func TestDeleteDocumentThroughBFF(t *testing.T) {
 	tc := ta.TestClient()
 	resp, err := tc.Delete("/api/portal/v1/documents/doc-1",
 		tc.WithCookie("portal_session", sid),
-		tc.WithHeader("X-CSRF-Token", csrf),
 	)
 	qt.Assert(t, qt.IsNil(err))
 	qt.Assert(t, qt.Equals(resp.StatusCode(), fasthttp.StatusOK))
@@ -565,9 +555,9 @@ func TestDeleteDocumentUpstreamErrorRelayed(t *testing.T) {
 		"http://document:8080", "svc:document",
 	))
 
-	const sid, csrf = "deleteerr-sid", "deleteerr-csrf"
+	const sid = "deleteerr-sid"
 	err := app.Sessions().PutSession(context.Background(), sid, &session.Session{
-		Subject: "user-1", AccessToken: "tok", AccessExpiry: 1 << 62, CSRF: csrf,
+		Subject: "user-1", AccessToken: "tok", AccessExpiry: 1 << 62,
 	})
 	qt.Assert(t, qt.IsNil(err))
 
@@ -578,7 +568,6 @@ func TestDeleteDocumentUpstreamErrorRelayed(t *testing.T) {
 	tc := ta.TestClient()
 	resp, err := tc.Delete("/api/portal/v1/documents/doc-1",
 		tc.WithCookie("portal_session", sid),
-		tc.WithHeader("X-CSRF-Token", csrf),
 	)
 	qt.Assert(t, qt.IsNil(err))
 	qt.Assert(t, qt.Equals(resp.StatusCode(), fasthttp.StatusConflict))
@@ -597,7 +586,7 @@ func TestDocumentListUpstreamErrorRelayed(t *testing.T) {
 
 	const sid = "listerr-sid"
 	err := app.Sessions().PutSession(context.Background(), sid, &session.Session{
-		Subject: "user-1", AccessToken: "tok", AccessExpiry: 1 << 62, CSRF: "listerr-csrf",
+		Subject: "user-1", AccessToken: "tok", AccessExpiry: 1 << 62,
 	})
 	qt.Assert(t, qt.IsNil(err))
 
@@ -625,7 +614,7 @@ func TestDocumentDownloadUpstreamErrorRelayed(t *testing.T) {
 
 	const sid = "downloaderr-sid"
 	err := app.Sessions().PutSession(context.Background(), sid, &session.Session{
-		Subject: "user-1", AccessToken: "tok", AccessExpiry: 1 << 62, CSRF: "downloaderr-csrf",
+		Subject: "user-1", AccessToken: "tok", AccessExpiry: 1 << 62,
 	})
 	qt.Assert(t, qt.IsNil(err))
 

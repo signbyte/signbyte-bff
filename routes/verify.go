@@ -212,19 +212,12 @@ func (r *router) recordVerify(ctx *azugo.Context, ip string, size int64, sha, ve
 	})
 }
 
-// verifyClientIP resolves the originating client address: the gateway-set
-// X-Forwarded-For first hop (the edge gateway must strip/overwrite it on
-// inbound client traffic — the trusted-proxy assumption the whole stack runs
-// under), falling back to the connection peer for direct in-network calls.
+// verifyClientIP is the caller's address, which the public verify limits and
+// evidence are keyed on: the connection's peer, or, when that peer is a proxy the
+// service trusts (REVERSE_PROXY_TRUSTED_IPS), the client the proxy names. A
+// forwarded header from anyone else is not read, so a caller cannot choose its
+// own key. Empty when there is no address.
 func verifyClientIP(ctx *azugo.Context) string {
-	v := ctx.Header.Get("X-Forwarded-For")
-	if v != "" {
-		if i := strings.IndexByte(v, ','); i >= 0 {
-			v = v[:i]
-		}
-
-		return strings.TrimSpace(v)
-	}
 	if ip := ctx.IP(); ip != nil {
 		return ip.String()
 	}

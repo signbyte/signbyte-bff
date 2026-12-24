@@ -50,7 +50,7 @@ func TestValidationAnswerRenderRecentCache(t *testing.T) {
 
 	const sid = "cache-sid"
 	err := app.Sessions().PutSession(context.Background(), sid, &session.Session{
-		Subject: "user-1", AccessToken: "tok", AccessExpiry: 1 << 62, CSRF: "c",
+		Subject: "user-1", AccessToken: "tok", AccessExpiry: 1 << 62,
 	})
 	qt.Assert(t, qt.IsNil(err))
 
@@ -89,7 +89,7 @@ func TestValidationAnswerRenderRecentCache(t *testing.T) {
 	// session → its own upstream round.
 	const otherSID = "cache-sid-2"
 	err = app.Sessions().PutSession(context.Background(), otherSID, &session.Session{
-		Subject: "user-2", AccessToken: "tok2", AccessExpiry: 1 << 62, CSRF: "c2",
+		Subject: "user-2", AccessToken: "tok2", AccessExpiry: 1 << 62,
 	})
 	qt.Assert(t, qt.IsNil(err))
 	resp, err := tc.Get("/api/portal/v1/signatures/sig-1/validation", tc.WithCookie("portal_session", otherSID))

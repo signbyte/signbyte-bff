@@ -23,8 +23,7 @@ import (
 )
 
 const (
-	uploadSID  = "paced-sid"
-	uploadCSRF = "paced-csrf"
+	uploadSID = "paced-sid"
 )
 
 // The server reads the first 8 KiB of a streamed body, under its own read timeout,
@@ -82,7 +81,7 @@ func startOnARealListener(t *testing.T, serverReadTimeout time.Duration) (string
 	doer := &sizeDoer{stubDoer: &stubDoer{}}
 	app.SetDocuments(clients.NewDocuments(doer, "http://document:8080", "svc:document"))
 	qt.Assert(t, qt.IsNil(app.Sessions().PutSession(context.Background(), uploadSID, &session.Session{
-		Subject: "user-1", AccessToken: "tok", AccessExpiry: 1 << 62, CSRF: uploadCSRF,
+		Subject: "user-1", AccessToken: "tok", AccessExpiry: 1 << 62,
 	})))
 
 	ta := azugo.NewTestApp(app.App)
@@ -127,7 +126,6 @@ func sendSlowly(t *testing.T, addr, path, contentType string, body []byte, burst
 	head := "POST " + path + " HTTP/1.1\r\n" +
 		"Host: 127.0.0.1\r\n" +
 		"Cookie: portal_session=" + uploadSID + "\r\n" +
-		csrfHeader + ": " + uploadCSRF + "\r\n" +
 		"Content-Type: " + contentType + "\r\n" +
 		"Content-Length: " + strconv.Itoa(len(body)) + "\r\n\r\n"
 

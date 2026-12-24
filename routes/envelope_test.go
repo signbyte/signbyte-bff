@@ -74,15 +74,13 @@ func fakeAccessToken(serial string) string {
 	return enc([]byte(`{"alg":"none"}`)) + "." + enc(payload) + ".sig"
 }
 
-// putSession seeds a logged-in session with a far-future token (no refresh) and a
-// matching anti-forgery token.
-func putSession(t *testing.T, app *api.App, sid, csrf string) {
+// putSession seeds a logged-in session with a far-future token (no refresh).
+func putSession(t *testing.T, app *api.App, sid string) {
 	t.Helper()
 	err := app.Sessions().PutSession(context.Background(), sid, &session.Session{
 		Subject:      "user-1",
 		AccessToken:  "tok",
 		AccessExpiry: 1 << 62,
-		CSRF:         csrf,
 	})
 	qt.Assert(t, qt.IsNil(err))
 }
@@ -98,36 +96,9 @@ func TestEnvelopeRequiresSession(t *testing.T) {
 	fasthttp.ReleaseResponse(resp)
 }
 
-// TestCreateEnvelopeCSRFRequired proves a state-changing call without the
-// anti-forgery token is refused even with a valid session.
-func TestCreateEnvelopeCSRFRequired(t *testing.T) {
-	app := api.TestApp(t)
-	qt.Assert(t, qt.IsNil(Init(app)))
-	app.SetEnvelope(clients.NewEnvelope(
-		&stubDoer{status: fasthttp.StatusCreated, body: []byte(`{"id":"env-1","status":"draft","version":1}`)},
-		"http://envelope:8080", "svc:envelope",
-	))
-
-	const sid, csrf = "env-sid-csrf", "env-csrf"
-	putSession(t, app, sid, csrf)
-
-	ta := azugo.NewTestApp(app.App)
-	ta.Start(t)
-	defer ta.Stop()
-
-	tc := ta.TestClient()
-	resp, err := tc.PostJSON("/api/portal/v1/envelopes",
-		map[string]any{"title": "x"},
-		tc.WithCookie("portal_session", sid), // no X-CSRF-Token header
-	)
-	qt.Assert(t, qt.IsNil(err))
-	qt.Assert(t, qt.Equals(resp.StatusCode(), fasthttp.StatusForbidden))
-	fasthttp.ReleaseResponse(resp)
-}
-
 // TestCreateEnvelopeThroughBFF drives a logged-in session through the BFF to the
 // (stubbed) envelope service, proving the route → on-behalf create path including
-// the session + anti-forgery guard.
+// the session guard.
 func TestCreateEnvelopeThroughBFF(t *testing.T) {
 	app := api.TestApp(t)
 	qt.Assert(t, qt.IsNil(Init(app)))
@@ -136,8 +107,8 @@ func TestCreateEnvelopeThroughBFF(t *testing.T) {
 		"http://envelope:8080", "svc:envelope",
 	))
 
-	const sid, csrf = "env-sid", "env-csrf"
-	putSession(t, app, sid, csrf)
+	const sid = "env-sid"
+	putSession(t, app, sid)
 
 	ta := azugo.NewTestApp(app.App)
 	ta.Start(t)
@@ -147,7 +118,6 @@ func TestCreateEnvelopeThroughBFF(t *testing.T) {
 	resp, err := tc.PostJSON("/api/portal/v1/envelopes",
 		map[string]any{"title": "Q3 contract", "orderPolicy": "sequential"},
 		tc.WithCookie("portal_session", sid),
-		tc.WithHeader("X-CSRF-Token", csrf),
 	)
 	qt.Assert(t, qt.IsNil(err))
 	qt.Assert(t, qt.Equals(resp.StatusCode(), fasthttp.StatusCreated))
@@ -166,8 +136,8 @@ func TestSigningTasksThroughBFF(t *testing.T) {
 		"http://envelope:8080", "svc:envelope",
 	))
 
-	const sid, csrf = "tasks-sid", "tasks-csrf"
-	putSession(t, app, sid, csrf)
+	const sid = "tasks-sid"
+	putSession(t, app, sid)
 
 	ta := azugo.NewTestApp(app.App)
 	ta.Start(t)
@@ -201,8 +171,8 @@ func TestSignSlotOrchestratesEligibleBeginSetJob(t *testing.T) {
 	app.SetEnvelope(clients.NewEnvelope(doer, "http://envelope:8080", "svc:envelope"))
 	app.SetSignflow(clients.NewSignflow(doer, "http://signflow:8080", "svc:signflow"))
 
-	const sid, csrf = "sign-sid", "sign-csrf"
-	putSession(t, app, sid, csrf)
+	const sid = "sign-sid"
+	putSession(t, app, sid)
 
 	ta := azugo.NewTestApp(app.App)
 	ta.Start(t)
@@ -212,7 +182,6 @@ func TestSignSlotOrchestratesEligibleBeginSetJob(t *testing.T) {
 	resp, err := tc.PostJSON("/api/portal/v1/envelopes/env-1/slots/s-1/sign",
 		map[string]any{"documentId": "doc-1", "flow": "eparakstsMobile", "sigFormat": "XAdES"},
 		tc.WithCookie("portal_session", sid),
-		tc.WithHeader("X-CSRF-Token", csrf),
 	)
 	qt.Assert(t, qt.IsNil(err))
 	qt.Assert(t, qt.Equals(resp.StatusCode(), fasthttp.StatusCreated))
@@ -238,8 +207,8 @@ func TestSignSlotNotEligible(t *testing.T) {
 	app.SetEnvelope(clients.NewEnvelope(doer, "http://envelope:8080", "svc:envelope"))
 	app.SetSignflow(clients.NewSignflow(doer, "http://signflow:8080", "svc:signflow"))
 
-	const sid, csrf = "noteligible-sid", "noteligible-csrf"
-	putSession(t, app, sid, csrf)
+	const sid = "noteligible-sid"
+	putSession(t, app, sid)
 
 	ta := azugo.NewTestApp(app.App)
 	ta.Start(t)
@@ -249,7 +218,6 @@ func TestSignSlotNotEligible(t *testing.T) {
 	resp, err := tc.PostJSON("/api/portal/v1/envelopes/env-1/slots/s-2/sign",
 		map[string]any{"documentId": "doc-1", "flow": "eparakstsMobile", "sigFormat": "XAdES"},
 		tc.WithCookie("portal_session", sid),
-		tc.WithHeader("X-CSRF-Token", csrf),
 	)
 	qt.Assert(t, qt.IsNil(err))
 	qt.Assert(t, qt.Equals(resp.StatusCode(), fasthttp.StatusConflict))
@@ -277,9 +245,9 @@ func TestSignSlotWebEidThreadsCerts(t *testing.T) {
 	app.SetEnvelope(clients.NewEnvelope(doer, "http://envelope:8080", "svc:envelope"))
 	app.SetSignflow(clients.NewSignflow(doer, "http://signflow:8080", "svc:signflow"))
 
-	const sid, csrf = "slot-webeid-sid", "slot-webeid-csrf"
+	const sid = "slot-webeid-sid"
 	err := app.Sessions().PutSession(context.Background(), sid, &session.Session{
-		Subject: "user-1", AccessToken: "tok", AccessExpiry: 1 << 62, CSRF: csrf,
+		Subject: "user-1", AccessToken: "tok", AccessExpiry: 1 << 62,
 		Capabilities: &session.Capabilities{AuthCertificate: "MIIauthFromLogin"},
 	})
 	qt.Assert(t, qt.IsNil(err))
@@ -292,7 +260,6 @@ func TestSignSlotWebEidThreadsCerts(t *testing.T) {
 	resp, err := tc.PostJSON("/api/portal/v1/envelopes/env-1/slots/s-1/sign",
 		map[string]any{"documentId": "doc-1", "flow": "webEid", "sigFormat": "XAdES", "signingCertificate": "MIIsign"},
 		tc.WithCookie("portal_session", sid),
-		tc.WithHeader("X-CSRF-Token", csrf),
 	)
 	qt.Assert(t, qt.IsNil(err))
 	qt.Assert(t, qt.Equals(resp.StatusCode(), fasthttp.StatusCreated))
@@ -324,9 +291,9 @@ func TestSignSlotLegacyEidIsInBrowser(t *testing.T) {
 	app.SetEnvelope(clients.NewEnvelope(doer, "http://envelope:8080", "svc:envelope"))
 	app.SetSignflow(clients.NewSignflow(doer, "http://signflow:8080", "svc:signflow"))
 
-	const sid, csrf = "slot-legacy-sid", "slot-legacy-csrf"
+	const sid = "slot-legacy-sid"
 	err := app.Sessions().PutSession(context.Background(), sid, &session.Session{
-		Subject: "user-1", AccessToken: "tok", AccessExpiry: 1 << 62, CSRF: csrf,
+		Subject: "user-1", AccessToken: "tok", AccessExpiry: 1 << 62,
 		Capabilities: &session.Capabilities{AuthCertificate: "MIIauthFromLogin", SigningCertificate: "MIIloginSigning"},
 	})
 	qt.Assert(t, qt.IsNil(err))
@@ -339,7 +306,6 @@ func TestSignSlotLegacyEidIsInBrowser(t *testing.T) {
 	resp, err := tc.PostJSON("/api/portal/v1/envelopes/env-1/slots/s-1/sign",
 		map[string]any{"documentId": "doc-1", "flow": "legacyEid", "sigFormat": "XAdES"},
 		tc.WithCookie("portal_session", sid),
-		tc.WithHeader("X-CSRF-Token", csrf),
 	)
 	qt.Assert(t, qt.IsNil(err))
 	qt.Check(t, qt.Equals(resp.StatusCode(), fasthttp.StatusBadRequest))
@@ -349,7 +315,6 @@ func TestSignSlotLegacyEidIsInBrowser(t *testing.T) {
 	resp, err = tc.PostJSON("/api/portal/v1/envelopes/env-1/slots/s-1/sign",
 		map[string]any{"documentId": "doc-1", "flow": "legacyEid", "sigFormat": "XAdES", "signingCertificate": "MIIsign"},
 		tc.WithCookie("portal_session", sid),
-		tc.WithHeader("X-CSRF-Token", csrf),
 	)
 	qt.Assert(t, qt.IsNil(err))
 	qt.Assert(t, qt.Equals(resp.StatusCode(), fasthttp.StatusCreated))
@@ -377,8 +342,8 @@ func TestSignSlotWebEidRequiresCerts(t *testing.T) {
 	app.SetEnvelope(clients.NewEnvelope(doer, "http://envelope:8080", "svc:envelope"))
 	app.SetSignflow(clients.NewSignflow(doer, "http://signflow:8080", "svc:signflow"))
 
-	const sid, csrf = "slot-nocert-sid", "slot-nocert-csrf"
-	putSession(t, app, sid, csrf)
+	const sid = "slot-nocert-sid"
+	putSession(t, app, sid)
 
 	ta := azugo.NewTestApp(app.App)
 	ta.Start(t)
@@ -388,7 +353,6 @@ func TestSignSlotWebEidRequiresCerts(t *testing.T) {
 	resp, err := tc.PostJSON("/api/portal/v1/envelopes/env-1/slots/s-1/sign",
 		map[string]any{"documentId": "doc-1", "flow": "webEid", "sigFormat": "XAdES"},
 		tc.WithCookie("portal_session", sid),
-		tc.WithHeader("X-CSRF-Token", csrf),
 	)
 	qt.Assert(t, qt.IsNil(err))
 	qt.Assert(t, qt.Equals(resp.StatusCode(), fasthttp.StatusBadRequest))
@@ -414,8 +378,8 @@ func TestSignSlotRedirectThreadsReturnURLs(t *testing.T) {
 	app.SetEnvelope(clients.NewEnvelope(doer, "http://envelope:8080", "svc:envelope"))
 	app.SetSignflow(clients.NewSignflow(doer, "http://signflow:8080", "svc:signflow"))
 
-	const sid, csrf = "slot-redir-sid", "slot-redir-csrf"
-	putSession(t, app, sid, csrf)
+	const sid = "slot-redir-sid"
+	putSession(t, app, sid)
 
 	ta := azugo.NewTestApp(app.App)
 	ta.Start(t)
@@ -425,7 +389,6 @@ func TestSignSlotRedirectThreadsReturnURLs(t *testing.T) {
 	resp, err := tc.PostJSON("/api/portal/v1/envelopes/env-1/slots/s-1/sign",
 		map[string]any{"documentId": "doc-1", "flow": "eparakstsMobile", "sigFormat": "XAdES"},
 		tc.WithCookie("portal_session", sid),
-		tc.WithHeader("X-CSRF-Token", csrf),
 	)
 	qt.Assert(t, qt.IsNil(err))
 	qt.Assert(t, qt.Equals(resp.StatusCode(), fasthttp.StatusCreated))
@@ -455,7 +418,7 @@ func TestGetEnvelopeMergesSigningState(t *testing.T) {
 	app.SetSignflow(clients.NewSignflow(doer, "http://signflow:8080", "svc:signflow"))
 
 	const sid = "getenv-sid"
-	putSession(t, app, sid, "getenv-csrf")
+	putSession(t, app, sid)
 
 	ta := azugo.NewTestApp(app.App)
 	ta.Start(t)
@@ -494,7 +457,7 @@ func TestGetEnvelopeContainerFromDurableRef(t *testing.T) {
 	// must still surface as the container to download.
 
 	const sid = "getenv-dur-sid"
-	putSession(t, app, sid, "getenv-dur-csrf")
+	putSession(t, app, sid)
 
 	ta := azugo.NewTestApp(app.App)
 	ta.Start(t)
@@ -531,7 +494,7 @@ func TestGetEnvelopeResolvesFilenames(t *testing.T) {
 	app.SetDocuments(clients.NewDocuments(doer, "http://document:8080", "svc:document"))
 
 	const sid = "getenv-fn-sid"
-	putSession(t, app, sid, "getenv-fn-csrf")
+	putSession(t, app, sid)
 
 	ta := azugo.NewTestApp(app.App)
 	ta.Start(t)
@@ -560,7 +523,7 @@ func TestGetEnvelopeNotConfigured(t *testing.T) {
 	// No SetEnvelope call: r.Envelope() stays nil.
 
 	const sid = "notconf-sid"
-	putSession(t, app, sid, "notconf-csrf")
+	putSession(t, app, sid)
 
 	ta := azugo.NewTestApp(app.App)
 	ta.Start(t)
@@ -585,7 +548,7 @@ func TestListEnvelopesThroughBFF(t *testing.T) {
 	))
 
 	const sid = "list-sid"
-	putSession(t, app, sid, "list-csrf")
+	putSession(t, app, sid)
 
 	ta := azugo.NewTestApp(app.App)
 	ta.Start(t)
@@ -616,7 +579,7 @@ func TestListEnvelopesDocumentFilterThroughBFF(t *testing.T) {
 	app.SetEnvelope(clients.NewEnvelope(doer, "http://envelope:8080", "svc:envelope"))
 
 	const sid = "list-doc-sid"
-	putSession(t, app, sid, "list-doc-csrf")
+	putSession(t, app, sid)
 
 	ta := azugo.NewTestApp(app.App)
 	ta.Start(t)
@@ -646,8 +609,8 @@ func TestAttachEnvelopeDocumentThroughBFF(t *testing.T) {
 		"http://envelope:8080", "svc:envelope",
 	))
 
-	const sid, csrf = "attach-sid", "attach-csrf"
-	putSession(t, app, sid, csrf)
+	const sid = "attach-sid"
+	putSession(t, app, sid)
 
 	ta := azugo.NewTestApp(app.App)
 	ta.Start(t)
@@ -657,7 +620,6 @@ func TestAttachEnvelopeDocumentThroughBFF(t *testing.T) {
 	resp, err := tc.PostJSON("/api/portal/v1/envelopes/env-1/documents",
 		map[string]any{"documentId": "doc-1"},
 		tc.WithCookie("portal_session", sid),
-		tc.WithHeader("X-CSRF-Token", csrf),
 	)
 	qt.Assert(t, qt.IsNil(err))
 	qt.Assert(t, qt.Equals(resp.StatusCode(), fasthttp.StatusCreated))
@@ -676,8 +638,8 @@ func TestAddEnvelopeSlotThroughBFF(t *testing.T) {
 		"http://envelope:8080", "svc:envelope",
 	))
 
-	const sid, csrf = "addslot-sid", "addslot-csrf"
-	putSession(t, app, sid, csrf)
+	const sid = "addslot-sid"
+	putSession(t, app, sid)
 
 	ta := azugo.NewTestApp(app.App)
 	ta.Start(t)
@@ -687,7 +649,6 @@ func TestAddEnvelopeSlotThroughBFF(t *testing.T) {
 	resp, err := tc.PostJSON("/api/portal/v1/envelopes/env-1/slots",
 		map[string]any{"orderIndex": 1, "role": "signer"},
 		tc.WithCookie("portal_session", sid),
-		tc.WithHeader("X-CSRF-Token", csrf),
 	)
 	qt.Assert(t, qt.IsNil(err))
 	qt.Assert(t, qt.Equals(resp.StatusCode(), fasthttp.StatusCreated))
@@ -705,8 +666,8 @@ func TestSendEnvelopeThroughBFF(t *testing.T) {
 		"http://envelope:8080", "svc:envelope",
 	))
 
-	const sid, csrf = "send-sid", "send-csrf"
-	putSession(t, app, sid, csrf)
+	const sid = "send-sid"
+	putSession(t, app, sid)
 
 	ta := azugo.NewTestApp(app.App)
 	ta.Start(t)
@@ -715,7 +676,6 @@ func TestSendEnvelopeThroughBFF(t *testing.T) {
 	tc := ta.TestClient()
 	resp, err := tc.PostJSON("/api/portal/v1/envelopes/env-1/send", nil,
 		tc.WithCookie("portal_session", sid),
-		tc.WithHeader("X-CSRF-Token", csrf),
 	)
 	qt.Assert(t, qt.IsNil(err))
 	qt.Assert(t, qt.Equals(resp.StatusCode(), fasthttp.StatusOK))
@@ -736,8 +696,8 @@ func TestSendEnvelopeConflictRelayed(t *testing.T) {
 		"http://envelope:8080", "svc:envelope",
 	))
 
-	const sid, csrf = "sendconflict-sid", "sendconflict-csrf"
-	putSession(t, app, sid, csrf)
+	const sid = "sendconflict-sid"
+	putSession(t, app, sid)
 
 	ta := azugo.NewTestApp(app.App)
 	ta.Start(t)
@@ -746,7 +706,6 @@ func TestSendEnvelopeConflictRelayed(t *testing.T) {
 	tc := ta.TestClient()
 	resp, err := tc.PostJSON("/api/portal/v1/envelopes/env-1/send", nil,
 		tc.WithCookie("portal_session", sid),
-		tc.WithHeader("X-CSRF-Token", csrf),
 	)
 	qt.Assert(t, qt.IsNil(err))
 	qt.Assert(t, qt.Equals(resp.StatusCode(), fasthttp.StatusConflict))
@@ -764,8 +723,8 @@ func TestCancelEnvelopeUpstreamServerErrorBecomesGateway(t *testing.T) {
 		"http://envelope:8080", "svc:envelope",
 	))
 
-	const sid, csrf = "cancel500-sid", "cancel500-csrf"
-	putSession(t, app, sid, csrf)
+	const sid = "cancel500-sid"
+	putSession(t, app, sid)
 
 	ta := azugo.NewTestApp(app.App)
 	ta.Start(t)
@@ -774,7 +733,6 @@ func TestCancelEnvelopeUpstreamServerErrorBecomesGateway(t *testing.T) {
 	tc := ta.TestClient()
 	resp, err := tc.PostJSON("/api/portal/v1/envelopes/env-1/cancel", nil,
 		tc.WithCookie("portal_session", sid),
-		tc.WithHeader("X-CSRF-Token", csrf),
 	)
 	qt.Assert(t, qt.IsNil(err))
 	qt.Assert(t, qt.Equals(resp.StatusCode(), fasthttp.StatusBadGateway))
@@ -791,8 +749,8 @@ func TestDeclineEnvelopeSlotThroughBFF(t *testing.T) {
 		"http://envelope:8080", "svc:envelope",
 	))
 
-	const sid, csrf = "decline-sid", "decline-csrf"
-	putSession(t, app, sid, csrf)
+	const sid = "decline-sid"
+	putSession(t, app, sid)
 
 	ta := azugo.NewTestApp(app.App)
 	ta.Start(t)
@@ -801,7 +759,6 @@ func TestDeclineEnvelopeSlotThroughBFF(t *testing.T) {
 	tc := ta.TestClient()
 	resp, err := tc.PostJSON("/api/portal/v1/envelopes/env-1/slots/s-1/decline", nil,
 		tc.WithCookie("portal_session", sid),
-		tc.WithHeader("X-CSRF-Token", csrf),
 	)
 	qt.Assert(t, qt.IsNil(err))
 	qt.Assert(t, qt.Equals(resp.StatusCode(), fasthttp.StatusOK))
@@ -826,9 +783,9 @@ func TestGetEnvelopeYouFlagAndIdentityMaskingForCoSigner(t *testing.T) {
 	}}
 	app.SetEnvelope(clients.NewEnvelope(doer, "http://envelope:8080", "svc:envelope"))
 
-	const sid, csrf = "cosigner-sid", "cosigner-csrf"
+	const sid = "cosigner-sid"
 	err := app.Sessions().PutSession(context.Background(), sid, &session.Session{
-		Subject: "user-2", AccessToken: fakeAccessToken("PNOLV-99999"), AccessExpiry: 1 << 62, CSRF: csrf,
+		Subject: "user-2", AccessToken: fakeAccessToken("PNOLV-99999"), AccessExpiry: 1 << 62,
 	})
 	qt.Assert(t, qt.IsNil(err))
 
@@ -866,9 +823,9 @@ func TestGetEnvelopeOwnerSeesIdentityRefs(t *testing.T) {
 	}}
 	app.SetEnvelope(clients.NewEnvelope(doer, "http://envelope:8080", "svc:envelope"))
 
-	const sid, csrf = "owner-sid", "owner-csrf"
+	const sid = "owner-sid"
 	err := app.Sessions().PutSession(context.Background(), sid, &session.Session{
-		Subject: "user-1", AccessToken: "tok", AccessExpiry: 1 << 62, CSRF: csrf,
+		Subject: "user-1", AccessToken: "tok", AccessExpiry: 1 << 62,
 	})
 	qt.Assert(t, qt.IsNil(err))
 
@@ -908,7 +865,7 @@ func TestGetEnvelopeSlotLiveStateUnavailableIsBestEffort(t *testing.T) {
 	app.SetSignflow(clients.NewSignflow(doer, "http://signflow:8080", "svc:signflow"))
 
 	const sid = "slotmiss-sid"
-	putSession(t, app, sid, "slotmiss-csrf")
+	putSession(t, app, sid)
 
 	ta := azugo.NewTestApp(app.App)
 	ta.Start(t)
@@ -936,8 +893,8 @@ func TestCreateEnvelopeInvalidOrderPolicyRejected(t *testing.T) {
 	doer := &routingDoer{}
 	app.SetEnvelope(clients.NewEnvelope(doer, "http://envelope:8080", "svc:envelope"))
 
-	const sid, csrf = "badpolicy-sid", "badpolicy-csrf"
-	putSession(t, app, sid, csrf)
+	const sid = "badpolicy-sid"
+	putSession(t, app, sid)
 
 	ta := azugo.NewTestApp(app.App)
 	ta.Start(t)
@@ -947,7 +904,6 @@ func TestCreateEnvelopeInvalidOrderPolicyRejected(t *testing.T) {
 	resp, err := tc.PostJSON("/api/portal/v1/envelopes",
 		map[string]any{"title": "x", "orderPolicy": "bogus"},
 		tc.WithCookie("portal_session", sid),
-		tc.WithHeader("X-CSRF-Token", csrf),
 	)
 	qt.Assert(t, qt.IsNil(err))
 	qt.Assert(t, qt.Equals(resp.StatusCode(), fasthttp.StatusUnprocessableEntity))
@@ -966,8 +922,8 @@ func TestCreateEnvelopeUpstreamErrorRelayed(t *testing.T) {
 		"http://envelope:8080", "svc:envelope",
 	))
 
-	const sid, csrf = "createerr-sid", "createerr-csrf"
-	putSession(t, app, sid, csrf)
+	const sid = "createerr-sid"
+	putSession(t, app, sid)
 
 	ta := azugo.NewTestApp(app.App)
 	ta.Start(t)
@@ -977,7 +933,6 @@ func TestCreateEnvelopeUpstreamErrorRelayed(t *testing.T) {
 	resp, err := tc.PostJSON("/api/portal/v1/envelopes",
 		map[string]any{"title": "x"},
 		tc.WithCookie("portal_session", sid),
-		tc.WithHeader("X-CSRF-Token", csrf),
 	)
 	qt.Assert(t, qt.IsNil(err))
 	qt.Assert(t, qt.Equals(resp.StatusCode(), fasthttp.StatusBadRequest))
@@ -995,7 +950,7 @@ func TestListEnvelopesUpstreamErrorRelayed(t *testing.T) {
 	))
 
 	const sid = "listerr-sid"
-	putSession(t, app, sid, "listerr-csrf")
+	putSession(t, app, sid)
 
 	ta := azugo.NewTestApp(app.App)
 	ta.Start(t)
@@ -1019,7 +974,7 @@ func TestSigningTasksUpstreamErrorRelayed(t *testing.T) {
 	))
 
 	const sid = "taskserr-sid"
-	putSession(t, app, sid, "taskserr-csrf")
+	putSession(t, app, sid)
 
 	ta := azugo.NewTestApp(app.App)
 	ta.Start(t)
@@ -1043,7 +998,7 @@ func TestGetEnvelopeUpstreamErrorRelayed(t *testing.T) {
 	))
 
 	const sid = "getenverr-sid"
-	putSession(t, app, sid, "getenverr-csrf")
+	putSession(t, app, sid)
 
 	ta := azugo.NewTestApp(app.App)
 	ta.Start(t)
@@ -1064,8 +1019,8 @@ func TestAttachEnvelopeDocumentMissingIdRejected(t *testing.T) {
 	doer := &routingDoer{}
 	app.SetEnvelope(clients.NewEnvelope(doer, "http://envelope:8080", "svc:envelope"))
 
-	const sid, csrf = "attachmiss-sid", "attachmiss-csrf"
-	putSession(t, app, sid, csrf)
+	const sid = "attachmiss-sid"
+	putSession(t, app, sid)
 
 	ta := azugo.NewTestApp(app.App)
 	ta.Start(t)
@@ -1075,7 +1030,6 @@ func TestAttachEnvelopeDocumentMissingIdRejected(t *testing.T) {
 	resp, err := tc.PostJSON("/api/portal/v1/envelopes/env-1/documents",
 		map[string]any{},
 		tc.WithCookie("portal_session", sid),
-		tc.WithHeader("X-CSRF-Token", csrf),
 	)
 	qt.Assert(t, qt.IsNil(err))
 	qt.Assert(t, qt.Equals(resp.StatusCode(), fasthttp.StatusUnprocessableEntity))
@@ -1093,8 +1047,8 @@ func TestAttachEnvelopeDocumentUpstreamErrorRelayed(t *testing.T) {
 		"http://envelope:8080", "svc:envelope",
 	))
 
-	const sid, csrf = "attacherr-sid", "attacherr-csrf"
-	putSession(t, app, sid, csrf)
+	const sid = "attacherr-sid"
+	putSession(t, app, sid)
 
 	ta := azugo.NewTestApp(app.App)
 	ta.Start(t)
@@ -1104,7 +1058,6 @@ func TestAttachEnvelopeDocumentUpstreamErrorRelayed(t *testing.T) {
 	resp, err := tc.PostJSON("/api/portal/v1/envelopes/env-1/documents",
 		map[string]any{"documentId": "doc-missing"},
 		tc.WithCookie("portal_session", sid),
-		tc.WithHeader("X-CSRF-Token", csrf),
 	)
 	qt.Assert(t, qt.IsNil(err))
 	qt.Assert(t, qt.Equals(resp.StatusCode(), fasthttp.StatusNotFound))
@@ -1119,8 +1072,8 @@ func TestAddEnvelopeSlotMissingOrderIndexRejected(t *testing.T) {
 	doer := &routingDoer{}
 	app.SetEnvelope(clients.NewEnvelope(doer, "http://envelope:8080", "svc:envelope"))
 
-	const sid, csrf = "addslotmiss-sid", "addslotmiss-csrf"
-	putSession(t, app, sid, csrf)
+	const sid = "addslotmiss-sid"
+	putSession(t, app, sid)
 
 	ta := azugo.NewTestApp(app.App)
 	ta.Start(t)
@@ -1130,7 +1083,6 @@ func TestAddEnvelopeSlotMissingOrderIndexRejected(t *testing.T) {
 	resp, err := tc.PostJSON("/api/portal/v1/envelopes/env-1/slots",
 		map[string]any{"role": "signer"},
 		tc.WithCookie("portal_session", sid),
-		tc.WithHeader("X-CSRF-Token", csrf),
 	)
 	qt.Assert(t, qt.IsNil(err))
 	qt.Assert(t, qt.Equals(resp.StatusCode(), fasthttp.StatusUnprocessableEntity))
@@ -1148,8 +1100,8 @@ func TestAddEnvelopeSlotUpstreamErrorRelayed(t *testing.T) {
 		"http://envelope:8080", "svc:envelope",
 	))
 
-	const sid, csrf = "addsloterr-sid", "addsloterr-csrf"
-	putSession(t, app, sid, csrf)
+	const sid = "addsloterr-sid"
+	putSession(t, app, sid)
 
 	ta := azugo.NewTestApp(app.App)
 	ta.Start(t)
@@ -1159,7 +1111,6 @@ func TestAddEnvelopeSlotUpstreamErrorRelayed(t *testing.T) {
 	resp, err := tc.PostJSON("/api/portal/v1/envelopes/env-1/slots",
 		map[string]any{"orderIndex": 1, "role": "signer"},
 		tc.WithCookie("portal_session", sid),
-		tc.WithHeader("X-CSRF-Token", csrf),
 	)
 	qt.Assert(t, qt.IsNil(err))
 	qt.Assert(t, qt.Equals(resp.StatusCode(), fasthttp.StatusConflict))
@@ -1176,8 +1127,8 @@ func TestDeclineEnvelopeSlotUpstreamErrorRelayed(t *testing.T) {
 		"http://envelope:8080", "svc:envelope",
 	))
 
-	const sid, csrf = "declineerr-sid", "declineerr-csrf"
-	putSession(t, app, sid, csrf)
+	const sid = "declineerr-sid"
+	putSession(t, app, sid)
 
 	ta := azugo.NewTestApp(app.App)
 	ta.Start(t)
@@ -1186,7 +1137,6 @@ func TestDeclineEnvelopeSlotUpstreamErrorRelayed(t *testing.T) {
 	tc := ta.TestClient()
 	resp, err := tc.PostJSON("/api/portal/v1/envelopes/env-1/slots/s-1/decline", nil,
 		tc.WithCookie("portal_session", sid),
-		tc.WithHeader("X-CSRF-Token", csrf),
 	)
 	qt.Assert(t, qt.IsNil(err))
 	qt.Assert(t, qt.Equals(resp.StatusCode(), fasthttp.StatusConflict))
@@ -1203,8 +1153,8 @@ func TestSignEnvelopeSlotMissingFieldsRejected(t *testing.T) {
 	app.SetEnvelope(clients.NewEnvelope(doer, "http://envelope:8080", "svc:envelope"))
 	app.SetSignflow(clients.NewSignflow(doer, "http://signflow:8080", "svc:signflow"))
 
-	const sid, csrf = "signmiss-sid", "signmiss-csrf"
-	putSession(t, app, sid, csrf)
+	const sid = "signmiss-sid"
+	putSession(t, app, sid)
 
 	ta := azugo.NewTestApp(app.App)
 	ta.Start(t)
@@ -1214,7 +1164,6 @@ func TestSignEnvelopeSlotMissingFieldsRejected(t *testing.T) {
 	resp, err := tc.PostJSON("/api/portal/v1/envelopes/env-1/slots/s-1/sign",
 		map[string]any{},
 		tc.WithCookie("portal_session", sid),
-		tc.WithHeader("X-CSRF-Token", csrf),
 	)
 	qt.Assert(t, qt.IsNil(err))
 	qt.Assert(t, qt.Equals(resp.StatusCode(), fasthttp.StatusUnprocessableEntity))
@@ -1235,8 +1184,8 @@ func TestSignEnvelopeSlotEligibilityTransportErrorRelayed(t *testing.T) {
 	app.SetEnvelope(clients.NewEnvelope(doer, "http://envelope:8080", "svc:envelope"))
 	app.SetSignflow(clients.NewSignflow(doer, "http://signflow:8080", "svc:signflow"))
 
-	const sid, csrf = "eligerr-sid", "eligerr-csrf"
-	putSession(t, app, sid, csrf)
+	const sid = "eligerr-sid"
+	putSession(t, app, sid)
 
 	ta := azugo.NewTestApp(app.App)
 	ta.Start(t)
@@ -1246,7 +1195,6 @@ func TestSignEnvelopeSlotEligibilityTransportErrorRelayed(t *testing.T) {
 	resp, err := tc.PostJSON("/api/portal/v1/envelopes/env-1/slots/s-1/sign",
 		map[string]any{"documentId": "doc-1", "flow": "eparakstsMobile", "sigFormat": "XAdES"},
 		tc.WithCookie("portal_session", sid),
-		tc.WithHeader("X-CSRF-Token", csrf),
 	)
 	qt.Assert(t, qt.IsNil(err))
 	qt.Assert(t, qt.Equals(resp.StatusCode(), fasthttp.StatusBadGateway))
@@ -1269,8 +1217,8 @@ func TestSignEnvelopeSlotBeginSigningErrorRelayed(t *testing.T) {
 	app.SetEnvelope(clients.NewEnvelope(doer, "http://envelope:8080", "svc:envelope"))
 	app.SetSignflow(clients.NewSignflow(doer, "http://signflow:8080", "svc:signflow"))
 
-	const sid, csrf = "beginerr-sid", "beginerr-csrf"
-	putSession(t, app, sid, csrf)
+	const sid = "beginerr-sid"
+	putSession(t, app, sid)
 
 	ta := azugo.NewTestApp(app.App)
 	ta.Start(t)
@@ -1280,7 +1228,6 @@ func TestSignEnvelopeSlotBeginSigningErrorRelayed(t *testing.T) {
 	resp, err := tc.PostJSON("/api/portal/v1/envelopes/env-1/slots/s-1/sign",
 		map[string]any{"documentId": "doc-1", "flow": "eparakstsMobile", "sigFormat": "XAdES"},
 		tc.WithCookie("portal_session", sid),
-		tc.WithHeader("X-CSRF-Token", csrf),
 	)
 	qt.Assert(t, qt.IsNil(err))
 	qt.Assert(t, qt.Equals(resp.StatusCode(), fasthttp.StatusConflict))

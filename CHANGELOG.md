@@ -11,6 +11,10 @@ A document's download is relayed as a stream, so a stored document of any size t
 
 **Before you deploy behind a proxy:** an upload can now take up to `FILE_READ_TIMEOUT` (10 minutes by default). A proxy in front of this service must allow a request to be read for that long, or it cuts a slow upload before this service does.
 
+**Before you deploy, the web application:** this release goes before the web application's next release, or together with it. It serves the older application too, which still sends an anti-forgery token that is now ignored. After rolling back to v0.6.1, every change by a person who signed in to this release is refused, the sign-out included, until they sign in again: their sessions hold no token.
+
+**Before you deploy behind a proxy, the public verify page:** set `REVERSE_PROXY_TRUSTED_IPS` to the proxy's address or network. Otherwise every visitor of the public verify page shares the proxy's address: one verification at a time and one rate limit for all of them. The client's address is read from `X-Real-IP` first and then `X-Forwarded-For`, so the proxy must set or remove `X-Real-IP`, or set `REVERSE_PROXY_TRUSTED_HEADERS=X-Forwarded-For`.
+
 ### Added
 
 - **A large file uploads over a slow link.** `POST /api/portal/v1/documents` reads the request body itself, with a read deadline that moves while bytes arrive, instead of the server's 30 seconds for the whole request. The read has a window of `FILE_READ_STALL` (default 30 seconds); when at least `FILE_READ_MIN_RATE` (default 16384 bytes per second) times the window has arrived, a new window begins, never past `FILE_READ_TIMEOUT` (default 10 minutes) from the start of the read. A sender slower than that rate, or one that stops, is cut at the end of its window and answered `400`, as a body that cannot be read, and the connection is closed after the answer. A body is still held to its cap plus the multipart framing: one declared larger is refused `413` before any byte is read. Every other route, the public `POST /api/portal/v1/verify` included, keeps the server's 30 seconds.
@@ -19,12 +23,28 @@ A document's download is relayed as a stream, so a stored document of any size t
 
 ### Changed
 
+- **A write a page of another origin sent is refused, in place of the anti-forgery token.** Every state-changing request on every route, the start of a sign-in and the public verify included, is refused `403 err:request:forbidden` when the browser marks it as sent by a page of another origin or site. Reads pass, and so do callers that are no browser. A browser that sends no `Sec-Fetch-Site` passes when its `Origin` is this application's own, so set `AUTH_REDIRECT_URI`, `POST_LOGIN_URL` and, where used, `SIGNING_RETURN_BASE_URL` to the address people open. A refused write that carries the cookie of a live session leaves an edge-block security event, rule `cross_origin_write`, in place of the former `authz.denied` event; it names the route and the address, no longer the person.
 - **`GET /api/portal/v1/documents/{id}/download` streams the document.** The bytes are copied from the document service to the browser as they arrive, with the service's `Content-Type`, `Content-Disposition` and `Content-Length`; the service no longer holds the whole document in memory first, and a document over 16 MiB is no longer refused. The call to the document service and the copy together are allowed 10 minutes.
 - **A download that is not the length the document service declared fails.** The service checks the length while it copies: if the document service's body ends early or runs on past its declared length, the connection to the browser is ended with fewer bytes than the length it was promised, so the browser's download fails, and the service logs an error line with the two lengths (never a name). A document service that declares no usable length is answered with `502` before the first byte. A refusal by the document service is relayed as before.
 - **`GET /api/portal/v1/documents/{id}/data-objects/{name}` streams the inner file the same way.** An inner original can be as large as a stored file; it is copied to the browser as it arrives under the same length check and the same 10 minutes, and is no longer refused above 16 MiB. The review purpose of the call is unchanged.
-- **Built with Go 1.27.5** (`go.mod`, the Dockerfile's `GO_VERSION`), for four advisories in the standard library (GO-2026-7038, GO-2026-7049, GO-2026-7051, GO-2026-7052); `golang.org/x/net` v0.64.0 and `golang.org/x/crypto` v0.60.0 (GO-2026-7051 in x/net).
+- **Built with Go 1.27.5** (`go.mod`, the Dockerfile's `GO_VERSION`), for four advisories in the standard library (GO-2026-7038, GO-2026-7049, GO-2026-7051, GO-2026-7052); `golang.org/x/net` v0.65.0 and `golang.org/x/crypto` v0.62.0 (GO-2026-7051 in x/net).
 - **`go-authbyte` v0.49.0** (was v0.46.0). Its buffered calls now refuse an answer over 16 MiB and a body cut short, none of its calls follows a redirect any more, and the path rules of v0.48.0 apply to the calls this service signs. No other call of this service moves with it.
 - **`go-authbyte` v0.50.0** (was v0.49.0): the proof check honours `X-Forwarded-Proto` and `X-Forwarded-Host` only from a proxy the service trusts (`REVERSE_PROXY_TRUSTED_IPS`, judged on the connection's own peer).
+- **Azugo v0.53.2** (was v0.50.2), with go-platform-kit v1.16.0 and go-authbyte v0.54.0. Behind a proxy, forwarded
+  values (`X-Forwarded-For`, `-Host`, `-Proto`) are taken from the nearest `REVERSE_PROXY_LIMIT` proxies only
+  (default 1): a deployment with more than one proxy in front must set it, and `0` now means none (it meant no limit).
+  A proxy listed by address in `REVERSE_PROXY_TRUSTED_IPS` stays trusted after the client's address is read.
+- **The trace span of an outgoing call is named by its method alone** (`GET`, was `HTTP GET`): a filter or dashboard
+  that names the old form needs the new one.
+- A request line that carries a fragment (`/path#part`) is refused with `400` before any handler runs.
+
+### Fixed
+
+- **A caller can no longer choose its own verify limit with a header.** The rate limit, the one-at-a-time limit and the abuse-evidence events of `POST /api/portal/v1/verify` took the first `X-Forwarded-For` value from anyone. They now key on the connection's peer, or, when that peer is a trusted proxy (`REVERSE_PROXY_TRUSTED_IPS`), on the client the proxy names.
+
+### Removed
+
+- **The anti-forgery token:** the `portal_csrf` cookie is no longer set or cleared (a browser that holds one keeps it until it closes), the `X-CSRF-Token` header is not read, and `403 err:session:csrf` is no longer answered.
 
 ### What a caller of this service may meet
 

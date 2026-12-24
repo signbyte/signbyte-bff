@@ -2,16 +2,24 @@ package routes
 
 import (
 	"bytes"
+	"context"
 	"io"
+	"math"
 	"mime/multipart"
+	"strconv"
+	"time"
 
 	"github.com/signbyte/signbyte-bff/clients"
 	"github.com/signbyte/signbyte-bff/routes/response"
 
 	"azugo.io/azugo"
+	"github.com/gmb-lib/go-authbyte/authclient"
 	pkerrors "github.com/gmb-lib/go-platform-kit/errors"
+	"github.com/gmb-lib/go-platform-kit/propagation"
 	pkweb "github.com/gmb-lib/go-platform-kit/web"
 	"github.com/valyala/fasthttp"
+	"go.opentelemetry.io/otel/trace"
+	"go.uber.org/zap"
 )
 
 // multipartOverheadBytes is the room a multipart/form-data request gets beyond
@@ -29,6 +37,23 @@ func (r *router) uploadDocument(ctx *azugo.Context) {
 	if !r.documentsReady(ctx) {
 		return
 	}
+
+	// A person holds only a few uploads open at once; one over the limit is refused
+	// before the route reads its body (the wrapper in the router drops the rest of
+	// the body before the answer, so that the answer reaches the sender).
+	_, sess := sessionFromCtx(ctx)
+	who := ""
+	if sess != nil {
+		who = sess.Subject
+	}
+	if !r.uploadSlots.acquire(who) {
+		ctx.Log().Warn("a person's uploads are at the limit; the request was refused")
+		ctx.Error(uploadsBusy())
+
+		return
+	}
+	defer r.uploadSlots.release(who)
+
 	obo, ok := r.onBehalf(ctx)
 	if !ok {
 		return
@@ -39,7 +64,17 @@ func (r *router) uploadDocument(ctx *azugo.Context) {
 	// the form, so the raw body is not forwardable verbatim).
 	// Hold the whole request to the upload cap plus the multipart framing, before
 	// the form is first read; the framework answers 413 over it.
-	ctx.SetMaxBodySize(int(r.Config().DocumentUploadMaxBytes + multipartOverheadBytes))
+	limit := int(r.Config().DocumentUploadMaxBytes + multipartOverheadBytes)
+	ctx.SetMaxBodySize(limit)
+
+	// The body is read here, under the upload read deadline (FILE_READ_STALL,
+	// FILE_READ_MIN_RATE, FILE_READ_TIMEOUT), and the form is parsed from the bytes.
+	if err := r.readUploadBody(ctx, limit); err != nil {
+		ctx.Error(err)
+		closeAfter(ctx)
+
+		return
+	}
 
 	fh, err := ctx.Form.File("file")
 	if err != nil {
@@ -233,17 +268,58 @@ func (r *router) downloadDocument(ctx *azugo.Context) {
 		return
 	}
 
-	resp, err := r.Documents().Content(ctx, obo, ctx.Params.String("id"))
+	// The bytes are copied to the browser after this handler has returned, so the
+	// call is made under a context of its own with a deadline for the whole copy.
+	sctx, cancel := streamContext(ctx, downloadTimeout)
+	resp, err := r.Documents().ContentStream(sctx, obo, ctx.Params.String("id"))
 	if err != nil {
+		cancel()
 		r.relayErr(ctx, err)
 
 		return
 	}
 
-	// Record the user-facing personal-data access: the person retrieved their
-	// document's bytes through the browser. Routine and fail-open — never blocks the
-	// download.
-	r.Audit().DocumentDownloaded(ctx, obo.Sub, ctx.Params.String("id"))
+	r.relayDocumentStream(ctx, resp, cancel, func() {
+		// Record the user-facing personal-data access: the person retrieved their
+		// document's bytes through the browser. Routine and fail-open — never blocks the
+		// download.
+		r.Audit().DocumentDownloaded(ctx, obo.Sub, ctx.Params.String("id"))
+	})
+}
+
+// relayDocumentStream copies an opened document body to the browser, checking it
+// against the length the document service declared for it. Before the first byte it
+// refuses what can be refused: a declared length that is missing or not a length, and a
+// small body already known to be wrong; each answers 502 and closes the body. Once the
+// answer is certain it calls opened (when not nil), sets the document service's type and
+// filename, and hands the body to the writer, which closes it, and with it the call's
+// context, when the copy ends. cancel is the call's context's cancel function.
+func (r *router) relayDocumentStream(ctx *azugo.Context, resp *authclient.StreamResponse, cancel context.CancelFunc, opened func()) {
+	// Known before the first byte: the store must declare the length of the body it
+	// is about to send, because that length is what the copy is checked against.
+	size, perr := strconv.ParseInt(resp.Header.Get("Content-Length"), 10, 64)
+	if perr != nil || size < 0 || size > math.MaxInt32 {
+		_ = resp.BodyWithCancel(cancel).Close()
+		r.log(ctx).Error("the document service declared no usable length for a document's bytes",
+			zap.String("declaredBytes", resp.Header.Get("Content-Length")))
+		ctx.Error(pkerrors.Relay(nil, r.AppName, fasthttp.StatusBadGateway))
+
+		return
+	}
+
+	// From here the body belongs to the writer, which closes it, and with it the
+	// call's context, when the copy ends.
+	body := newGuardedBody(resp.BodyWithCancel(cancel), size, r.log(ctx))
+	if err := body.prime(); err != nil {
+		_ = body.Close()
+		ctx.Error(pkerrors.Relay(nil, r.AppName, fasthttp.StatusBadGateway))
+
+		return
+	}
+
+	if opened != nil {
+		opened()
+	}
 
 	if ct := resp.Header.Get("Content-Type"); ct != "" {
 		ctx.Header.Set("Content-Type", ct)
@@ -255,7 +331,42 @@ func (r *router) downloadDocument(ctx *azugo.Context) {
 	// honour the declared Content-Type rather than sniff its way into
 	// rendering an uploaded file as active script content.
 	ctx.Header.Set("X-Content-Type-Options", "nosniff")
-	ctx.Raw(resp.Body)
+
+	// The server's write timeout is for answers that are built, not for one that is
+	// copied for as long as the store takes.
+	_ = ctx.SetWriteDeadline(time.Now().Add(downloadTimeout))
+	ctx.Response().SetBodyStream(body, int(size))
+}
+
+// downloadTimeout is the whole of a document download: the call to the document
+// service and the copy of its bytes to the browser.
+const downloadTimeout = 10 * time.Minute
+
+// log is the logger of the routes that copy a body after the handler has returned:
+// the application's own, with the correlation id of the request, because a
+// request's own logger is pooled and reused the moment the handler returns. It
+// writes no name and no id.
+func (r *router) log(ctx *azugo.Context) *zap.Logger {
+	return r.Log().With(zap.String("correlation_id", propagation.CorrelationID(ctx)))
+}
+
+// streamContext is the context a streamed call is made with: built from the
+// background because a request's own is pooled and reused the moment the handler
+// returns, while the body is copied after that. It holds the request's trace span
+// and its correlation ids, copied now, and the deadline of the whole copy.
+func streamContext(ctx *azugo.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
+	out := context.Background()
+	if span := trace.SpanFromContext(ctx); span.SpanContext().IsValid() {
+		out = trace.ContextWithSpan(out, span)
+	}
+	if id := propagation.CorrelationID(ctx); id != "" {
+		out = propagation.WithCorrelationID(out, id)
+	}
+	if id := propagation.AppInstanceID(ctx); id != "" {
+		out = propagation.WithAppInstanceID(out, id)
+	}
+
+	return context.WithTimeout(out, timeout)
 }
 
 // deleteDocument removes the user's document before its retention window lapses.
@@ -520,22 +631,19 @@ func (r *router) extractDataObject(ctx *azugo.Context) {
 		return
 	}
 
-	resp, err := r.Documents().ExtractObject(ctx, obo, ctx.Params.String("id"), pkweb.PathParam(ctx, "name"))
+	// An inner original can be as large as a stored file, and is copied to the browser
+	// after this handler has returned: the call is made under a context of its own with
+	// a deadline for the whole copy, and relayed with the same length check as a download.
+	sctx, cancel := streamContext(ctx, downloadTimeout)
+	resp, err := r.Documents().ExtractObjectStream(sctx, obo, ctx.Params.String("id"), pkweb.PathParam(ctx, "name"))
 	if err != nil {
+		cancel()
 		r.relayErr(ctx, err)
 
 		return
 	}
 
-	if ct := resp.Header.Get("Content-Type"); ct != "" {
-		ctx.Header.Set("Content-Type", ct)
-	}
-	if cd := resp.Header.Get("Content-Disposition"); cd != "" {
-		ctx.Header.Set("Content-Disposition", cd)
-	}
-	// Honour the declared type rather than sniff an uploaded file into active content.
-	ctx.Header.Set("X-Content-Type-Options", "nosniff")
-	ctx.Raw(resp.Body)
+	r.relayDocumentStream(ctx, resp, cancel, nil)
 }
 
 // documentsReady guards the document routes until the document service is wired.

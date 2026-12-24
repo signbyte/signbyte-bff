@@ -40,7 +40,7 @@ func TestChainReadAnswersForAnEnvelopeCoveredChain(t *testing.T) {
 	app.SetDocuments(clients.NewDocuments(doer, "http://document:8080", "svc:document"))
 
 	const sid = "chain-sid"
-	putSession(t, app, sid, "chain-csrf")
+	putSession(t, app, sid)
 
 	ta := azugo.NewTestApp(app.App)
 	ta.Start(t)

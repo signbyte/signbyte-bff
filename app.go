@@ -111,7 +111,7 @@ type App struct {
 	answers AnswerCache
 
 	// secEvents emits security events for the refusals only this boundary can
-	// see: an anti-forgery rejection on a live session and a public-verify
+	// see: another origin's write sent with a live session and a public-verify
 	// rate-limit trip. Emitted into the structured log stream (the common SIEM
 	// path). Never nil after init.
 	secEvents *secevents.Emitter

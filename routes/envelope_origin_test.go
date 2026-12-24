@@ -62,9 +62,9 @@ func TestGetEnvelopeCarriesOriginAndOwnReturnURLForCoSigner(t *testing.T) {
 	}}
 	app.SetEnvelope(clients.NewEnvelope(doer, "http://envelope:8080", "svc:envelope"))
 
-	const sid, csrf = "origin-cosigner-sid", "origin-cosigner-csrf"
+	const sid = "origin-cosigner-sid"
 	err := app.Sessions().PutSession(context.Background(), sid, &session.Session{
-		Subject: "user-2", AccessToken: fakeAccessToken("PNOLV-99999"), AccessExpiry: 1 << 62, CSRF: csrf,
+		Subject: "user-2", AccessToken: fakeAccessToken("PNOLV-99999"), AccessExpiry: 1 << 62,
 	})
 	qt.Assert(t, qt.IsNil(err))
 
@@ -99,7 +99,7 @@ func TestGetEnvelopeOwnerSeesEveryReturnURL(t *testing.T) {
 	app.SetEnvelope(clients.NewEnvelope(doer, "http://envelope:8080", "svc:envelope"))
 
 	const sid = "origin-owner-sid"
-	putSession(t, app, sid, "origin-owner-csrf")
+	putSession(t, app, sid)
 
 	out := getComposedWire(t, app, sid)
 
@@ -123,7 +123,7 @@ func TestGetEnvelopeWithoutOriginIsUnchanged(t *testing.T) {
 	app.SetEnvelope(clients.NewEnvelope(doer, "http://envelope:8080", "svc:envelope"))
 
 	const sid = "no-origin-sid"
-	putSession(t, app, sid, "no-origin-csrf")
+	putSession(t, app, sid)
 
 	ta := azugo.NewTestApp(app.App)
 	ta.Start(t)

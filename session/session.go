@@ -65,9 +65,6 @@ type Session struct {
 	RefreshToken string `json:"refresh_token"`
 	// Subject is the logged-in person's stable identifier.
 	Subject string `json:"subject"`
-	// CSRF is the per-session token the browser must echo on every state-changing
-	// request, defending the cookie session against cross-site request forgery.
-	CSRF string `json:"csrf"`
 	// Capabilities is the signing-capability set the auth service captured at
 	// login and returned on the code exchange: the signing identity this login
 	// method uses, its certificate, the auth certificate, and the person's

@@ -7,6 +7,7 @@ package routes
 import (
 	"errors"
 	"net/url"
+	"slices"
 
 	"azugo.io/azugo"
 	azugocfg "azugo.io/azugo/config"
@@ -26,13 +27,37 @@ type router struct {
 
 	// verifyGate caps concurrent public verify requests per client IP.
 	verifyGate *inflightGate
+
+	// uploadSlots counts each person's open document uploads against FILES_PER_PERSON.
+	uploadSlots *uploadSlots
+
+	// own is the application's own origin as its configuration names it (ownOrigins).
+	own []string
 }
 
 // Init registers all routes. The public edge is the cookie session: anonymous
-// login endpoints establish it; the rest require a valid session cookie and, on
-// state-changing requests, a matching anti-forgery token.
+// login endpoints establish it; the rest require a valid session cookie. A
+// state-changing request a page of another origin sent is refused.
 func Init(a *portalapi.App) error {
-	r := &router{App: a, verifyGate: newInflightGate(a.Config().VerifyConcurrentPerIP)}
+	r := &router{
+		App:         a,
+		verifyGate:  newInflightGate(a.Config().VerifyConcurrentPerIP),
+		uploadSlots: newUploadSlots(a.Config().FilesPerPerson),
+	}
+
+	// For every route below: a state-changing request the browser marks as sent
+	// by a page of another origin (Sec-Fetch-Site, else Origin) is refused before
+	// anything is read, the start of a sign-in and the public verify included, so
+	// no other site can make a signed-in person's browser change anything. Reads
+	// pass, and so do callers that are no browser. The application's own origin,
+	// as its configuration names it, is trusted outright: a browser that sends
+	// only Origin is then judged against that, not against what a proxy reports.
+	// The record of a refusal sits outside the check, so that it sees the answer
+	// the check wrote.
+	r.own = ownOrigins(a.Config().AuthRedirectURI, a.Config().PostLoginURL, a.Config().SigningReturnBaseURL)
+	a.Use(r.crossOriginEvents())
+	a.Use(refuseForeignOrigin(r.own))
+	a.Use(middleware.CrossOriginProtection(middleware.TrustedOrigins(r.own)))
 
 	// Public liveness/readiness.
 	a.Get("/healthz", r.healthz)
@@ -49,7 +74,7 @@ func Init(a *portalapi.App) error {
 	v1.Get("/sign-in-methods", r.signInMethods)
 
 	// Public verify (anonymous by design): anyone may check a signed document
-	// without an account. No session/CSRF — the anonymous-abuse gap is closed
+	// without an account. No session — the anonymous-abuse gap is closed
 	// by a per-client-IP token bucket here plus the in-handler concurrency gate
 	// and size caps; everything else on this surface stays session-gated.
 	pub := v1.Group("")
@@ -86,7 +111,7 @@ func Init(a *portalapi.App) error {
 	authed.Get("/history", r.listHistory)
 	authed.Delete("/history/{chainRoot}", r.deleteHistory)
 
-	authed.Post("/documents", r.uploadDocument)
+	authed.Post("/documents", drainRefusedUpload(a.Config().DocumentUploadMaxBytes+multipartOverheadBytes, r.uploadDocument))
 	authed.Get("/documents", r.listDocuments)
 	authed.Get("/documents/{id}", r.getDocument)
 	authed.Get("/documents/{id}/chain", r.getDocumentChain)
@@ -167,6 +192,57 @@ func (r *router) edgeBlockEvents() azugo.RequestHandlerFunc {
 				IP:     verifyClientIP(ctx),
 				Rule:   "verify_rate_limit",
 				Reason: "public verify rate limit exceeded",
+			}); err != nil {
+				ctx.Log().Error("secevents edge-block emit failed", zap.Error(err))
+			}
+		}
+	}
+}
+
+// crossOriginRule is the rule an edge-block event names for a refused write that
+// another origin's page sent.
+const crossOriginRule = "cross_origin_write"
+
+// crossOriginEvents wraps the cross-origin check from outside and records a
+// write it refused as an edge-block event. It runs after the answer is written,
+// so it can never change what the caller receives.
+//
+// Only a refused write whose cookie names a live session is recorded: that is a
+// change forged on a signed-in person's behalf (a page of a sibling host, the
+// cookie being SameSite=Lax). Any other is a request anyone can send at will,
+// with any cookie they like, and recording it would let them bury a real one.
+// The event names a registered route or none, never the path as sent: for a path
+// it redirects, the router answers what the caller wrote.
+func (r *router) crossOriginEvents() azugo.RequestHandlerFunc {
+	return func(next azugo.RequestHandler) azugo.RequestHandler {
+		return func(ctx *azugo.Context) {
+			next(ctx)
+
+			if ctx.Response().StatusCode() != fasthttp.StatusForbidden || !stateChanging(string(ctx.Method())) ||
+				!fromAnotherOrigin(ctx, r.own) {
+				return
+			}
+			sid := readCookie(ctx, r.Config().CookieName)
+			if sid == "" {
+				return
+			}
+			if _, err := r.Sessions().GetSession(ctx, sid); err != nil {
+				return
+			}
+			sec := r.SecEvents()
+			if sec == nil {
+				return
+			}
+			route := "no route"
+			for _, paths := range r.Routes() {
+				if slices.Contains(paths, ctx.RouterPath()) {
+					route = ctx.RouterPath()
+				}
+			}
+			if err := sec.EdgeBlock(ctx, secevents.Edge{
+				IP:     verifyClientIP(ctx),
+				Rule:   crossOriginRule,
+				Reason: "write sent by a page of another origin with a session cookie (" + string(ctx.Method()) + " " + route + ")",
 			}); err != nil {
 				ctx.Log().Error("secevents edge-block emit failed", zap.Error(err))
 			}

@@ -106,31 +106,26 @@ func TestEveryCookieIsHostPrefixedWhereSecure(t *testing.T) {
 			}
 			check(start, signInCookieName, true)
 			check(done, sessionCookieName, true)
-			check(done, csrfCookieName, false)
 		})
 	}
 }
 
-func TestSignOutClearsTheHostPrefixedCookies(t *testing.T) {
+func TestSignOutClearsTheHostPrefixedCookie(t *testing.T) {
 	_, done, client := signInOn(t, "development", true)
-	set := done[hostName+csrfCookieName]
-	qt.Assert(t, qt.IsNotNil(set), qt.Commentf("the sign-in over TLS set no %s", hostName+csrfCookieName))
-	csrf := string(set.Value())
+	qt.Assert(t, qt.IsNotNil(done[hostName+sessionCookieName]), qt.Commentf("the sign-in over TLS set no %s", hostName+sessionCookieName))
 
-	resp, err := client.PostJSON("/api/portal/v1/logout", map[string]any{}, overTLS(client), client.WithHeader(csrfHeader, csrf))
+	resp, err := client.PostJSON("/api/portal/v1/logout", map[string]any{}, overTLS(client))
 	qt.Assert(t, qt.IsNil(err))
 	qt.Assert(t, qt.Equals(resp.StatusCode(), fasthttp.StatusOK))
 	cleared := answerCookies(t, resp)
 	fasthttp.ReleaseResponse(resp)
 
-	for _, name := range []string{sessionCookieName, csrfCookieName} {
-		c, ok := cleared[hostName+name]
-		qt.Assert(t, qt.IsTrue(ok), qt.Commentf("%s cleared", hostName+name))
-		qt.Check(t, qt.IsTrue(c.Expire().Equal(fasthttp.CookieExpireDelete)), qt.Commentf("%s expired", name))
-		// A browser ignores a host-prefixed cookie, an expiring one included, without these.
-		qt.Check(t, qt.IsTrue(c.Secure()), qt.Commentf("%s cleared without Secure", name))
-		qt.Check(t, qt.Equals(string(c.Path()), "/"))
-	}
+	c, ok := cleared[hostName+sessionCookieName]
+	qt.Assert(t, qt.IsTrue(ok), qt.Commentf("%s cleared", hostName+sessionCookieName))
+	qt.Check(t, qt.IsTrue(c.Expire().Equal(fasthttp.CookieExpireDelete)), qt.Commentf("expired"))
+	// A browser ignores a host-prefixed cookie, an expiring one included, without these.
+	qt.Check(t, qt.IsTrue(c.Secure()), qt.Commentf("cleared without Secure"))
+	qt.Check(t, qt.Equals(string(c.Path()), "/"))
 }
 
 // sessionProbe is the edge's session gate in front of a route that answers whose
@@ -165,7 +160,7 @@ func TestAPlantedCopyIsNeverRead(t *testing.T) {
 	putAs := func(t *testing.T, app *api.App, sid, subject string) {
 		t.Helper()
 		qt.Assert(t, qt.IsNil(app.Sessions().PutSession(context.Background(), sid, &session.Session{
-			Subject: subject, AccessToken: "tok", AccessExpiry: 1 << 62, CSRF: "csrf-" + subject,
+			Subject: subject, AccessToken: "tok", AccessExpiry: 1 << 62,
 		})))
 	}
 	cases := []struct {

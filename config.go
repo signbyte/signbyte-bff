@@ -1,6 +1,7 @@
 package portalapi
 
 import (
+	"fmt"
 	"net/url"
 	"strings"
 	"time"
@@ -120,6 +121,24 @@ type Configuration struct {
 	VerifyRateBurst       int     `mapstructure:"verify_rate_burst" validate:"gt=0"`
 	VerifyConcurrentPerIP int     `mapstructure:"verify_concurrent_per_ip" validate:"gt=0"`
 
+	// FileReadTimeout is the most the read of one uploaded file's request body may
+	// take from the moment the route starts reading it, whatever the sender's speed
+	// (FILE_READ_TIMEOUT). It holds for a document upload only; the public verify route keeps the server's own read timeout.
+	FileReadTimeout time.Duration `mapstructure:"file_read_timeout" validate:"gt=0"`
+	// FileReadStall is the window of that read (FILE_READ_STALL): the read has a
+	// deadline at the end of its window, and when at least FileReadMinRate times the
+	// window's length in bytes have arrived since the window began, a new window
+	// begins, never past FileReadTimeout. A sender slower than the minimum rate, or
+	// one that stops, is cut at the end of its window.
+	FileReadStall time.Duration `mapstructure:"file_read_stall" validate:"gt=0"`
+	// FileReadMinRate is the rate, in bytes per second, a sender must keep up for
+	// the read of an uploaded file to go on (FILE_READ_MIN_RATE).
+	FileReadMinRate int64 `mapstructure:"file_read_min_rate" validate:"min=1,max=10485760"`
+	// FilesPerPerson is how many document uploads one person may have open at
+	// once, counted in this process (FILES_PER_PERSON). A value outside 1 to 8
+	// stops the service at boot.
+	FilesPerPerson int `mapstructure:"files_per_person" validate:"gte=1,lte=8"`
+
 	// ValidationCacheTTL is the render-recent window for validation answers:
 	// an answer that just passed through this service is served again from
 	// cache instead of re-running the full upstream validation round (which
@@ -214,6 +233,16 @@ func (c *Configuration) Bind(_ string, v *viper.Viper) {
 	_ = v.BindEnv("verify_rate_burst", "VERIFY_RATE_BURST")
 	_ = v.BindEnv("verify_concurrent_per_ip", "VERIFY_CONCURRENT_PER_IP")
 
+	// Uploads read under a moving minimum-rate deadline.
+	v.SetDefault("file_read_timeout", 10*time.Minute)
+	v.SetDefault("file_read_stall", 30*time.Second)
+	v.SetDefault("file_read_min_rate", int64(16384))
+	v.SetDefault("files_per_person", 2)
+	_ = v.BindEnv("file_read_timeout", "FILE_READ_TIMEOUT")
+	_ = v.BindEnv("file_read_stall", "FILE_READ_STALL")
+	_ = v.BindEnv("file_read_min_rate", "FILE_READ_MIN_RATE")
+	_ = v.BindEnv("files_per_person", "FILES_PER_PERSON")
+
 	// Render-recent validation-answer cache.
 	v.SetDefault("validation_cache_ttl", 5*time.Minute)
 	_ = v.BindEnv("validation_cache_ttl", "VALIDATION_CACHE_TTL")
@@ -242,8 +271,27 @@ func (c *Configuration) Validate(valid *validation.Validate) error {
 	if err := c.Auth.Validate(valid); err != nil {
 		return err
 	}
+	if err := c.validateFileRead(); err != nil {
+		return err
+	}
 
 	return valid.Struct(c)
+}
+
+// validateFileRead refuses a read of an uploaded file that could never begin or never
+// end, naming the setting: a window, a ceiling or a minimum rate of zero.
+func (c *Configuration) validateFileRead() error {
+	if c.FileReadTimeout <= 0 {
+		return fmt.Errorf("FILE_READ_TIMEOUT must be greater than zero (got %s)", c.FileReadTimeout)
+	}
+	if c.FileReadStall <= 0 {
+		return fmt.Errorf("FILE_READ_STALL must be greater than zero (got %s)", c.FileReadStall)
+	}
+	if c.FileReadMinRate < 1 || c.FileReadMinRate > 10485760 {
+		return fmt.Errorf("FILE_READ_MIN_RATE must be from 1 to 10485760 bytes per second (got %d)", c.FileReadMinRate)
+	}
+
+	return nil
 }
 
 // IssuerURL is the public upstream Auth Service base URL (browser authorization

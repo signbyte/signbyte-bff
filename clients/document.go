@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/gmb-lib/go-authbyte/authclient"
 )
 
 // Documents is the client for the document service — the platform's owner of
@@ -336,6 +338,19 @@ func (c *Documents) Content(ctx context.Context, obo OnBehalf, id string) (*Resp
 	return resp, nil
 }
 
+// ContentStream opens a document's bytes on the user's behalf and answers them unread:
+// the 2xx answer's status, headers and body, which the caller copies onward and closes.
+// ctx must carry a deadline (a context without one is refused) and must live until the
+// body has been copied. Any other status is an *HTTPError, as Content returns. The
+// request asks for the bytes as stored (no content coding), so the store's declared
+// Content-Length is the length of the body that follows.
+func (c *Documents) ContentStream(ctx context.Context, obo OnBehalf, id string) (*authclient.StreamResponse, error) {
+	url := fmt.Sprintf("%s/api/v1/documents/%s/content", c.baseURL, id)
+
+	return doStreamOnBehalf(ctx, c.doer, "document", c.audience, scopeDocRead, http.MethodGet, url, obo,
+		http.Header{"Accept-Encoding": {"identity"}})
+}
+
 // ExtractObject streams one named inner file out of an ASiC-E container as a raw
 // response (status + headers + body), so the caller can relay it to the browser or
 // re-stage it. A multi-file bundle absorbs its originals, so the container is the
@@ -355,6 +370,19 @@ func (c *Documents) ExtractObject(ctx context.Context, obo OnBehalf, id, name st
 	}
 
 	return resp, nil
+}
+
+// ExtractObjectStream is ExtractObject answered unread, for an inner file that may be as
+// large as a stored file: the 2xx answer's status, headers and body, which the caller
+// copies onward and closes. ctx must carry a deadline and must live until the body has
+// been copied. Any other status is an *HTTPError, as ExtractObject returns it. The request
+// asks for the bytes as stored (no content coding), so the declared Content-Length is the
+// length of the body that follows.
+func (c *Documents) ExtractObjectStream(ctx context.Context, obo OnBehalf, id, name string) (*authclient.StreamResponse, error) {
+	reqURL := fmt.Sprintf("%s/api/v1/documents/%s/data-objects/%s?conduit=review", c.baseURL, id, url.PathEscape(name))
+
+	return doStreamOnBehalf(ctx, c.doer, "document", c.audience, scopeDocRead, http.MethodGet, reqURL, obo,
+		http.Header{"Accept-Encoding": {"identity"}})
 }
 
 // Delete removes a document (manual delete before its retention window lapses).

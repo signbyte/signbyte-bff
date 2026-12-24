@@ -38,9 +38,9 @@ func TestSigningStatusRelaysChainAdvanced(t *testing.T) {
 		"http://signflow:8080", "svc:signflow",
 	))
 
-	const sid, csrf = "test-sid-ca", "test-csrf-ca"
+	const sid = "test-sid-ca"
 	err := app.Sessions().PutSession(context.Background(), sid, &session.Session{
-		Subject: "user-1", AccessToken: "tok", AccessExpiry: 1 << 62, CSRF: csrf,
+		Subject: "user-1", AccessToken: "tok", AccessExpiry: 1 << 62,
 	})
 	qt.Assert(t, qt.IsNil(err))
 
@@ -72,9 +72,9 @@ func TestSigningStatusRelaysVerificationCode(t *testing.T) {
 		"http://signflow:8080", "svc:signflow",
 	))
 
-	const sid, csrf = "test-sid-vc", "test-csrf-vc"
+	const sid = "test-sid-vc"
 	err := app.Sessions().PutSession(context.Background(), sid, &session.Session{
-		Subject: "user-1", AccessToken: "tok", AccessExpiry: 1 << 62, CSRF: csrf,
+		Subject: "user-1", AccessToken: "tok", AccessExpiry: 1 << 62,
 	})
 	qt.Assert(t, qt.IsNil(err))
 
@@ -98,31 +98,5 @@ func TestSigningStatusRelaysVerificationCode(t *testing.T) {
 	qt.Check(t, qt.Equals(body.VerificationCode, "4821"))
 	qt.Check(t, qt.Equals(body.VerificationMessage, "Confirm signing in eParaksts"))
 	qt.Check(t, qt.Equals(body.SigningDeadline, int64(1737467942694)))
-	fasthttp.ReleaseResponse(resp)
-}
-
-// TestSigningCSRFRequired proves a state-changing signing call without the
-// anti-forgery token is refused even with a valid session.
-func TestSigningCSRFRequired(t *testing.T) {
-	app := api.TestApp(t)
-	qt.Assert(t, qt.IsNil(Init(app)))
-
-	const sid, csrf = "test-sid-2", "test-csrf-2"
-	err := app.Sessions().PutSession(context.Background(), sid, &session.Session{
-		Subject: "user-1", AccessToken: "tok", AccessExpiry: 1 << 62, CSRF: csrf,
-	})
-	qt.Assert(t, qt.IsNil(err))
-
-	ta := azugo.NewTestApp(app.App)
-	ta.Start(t)
-	defer ta.Stop()
-
-	tc := ta.TestClient()
-	resp, err := tc.PostJSON("/api/portal/v1/signings/job-1/abandon",
-		map[string]any{},
-		tc.WithCookie("portal_session", sid), // no X-CSRF-Token header
-	)
-	qt.Assert(t, qt.IsNil(err))
-	qt.Assert(t, qt.Equals(resp.StatusCode(), fasthttp.StatusForbidden))
 	fasthttp.ReleaseResponse(resp)
 }

@@ -21,7 +21,6 @@ func loggedIn(t *testing.T, app *api.App) *azugo.TestApp {
 		Subject:      "user-1",
 		AccessToken:  "tok",
 		AccessExpiry: 1 << 62,
-		CSRF:         "test-csrf",
 	})
 	qt.Assert(t, qt.IsNil(err))
 

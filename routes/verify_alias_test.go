@@ -61,12 +61,12 @@ func TestVerifyEvidenceKeepsItsOwnCopyOfTheRequestsValues(t *testing.T) {
 
 	tc := app.TestClient()
 	resp, err := tc.Get("/probe",
-		tc.WithHeader("X-Forwarded-For", "192.0.2.7, 10.0.0.1"),
+		tc.WithHeader("X-Forwarded-For", "10.0.0.1, 192.0.2.7"),
 		tc.WithHeader("User-Agent", "agent-1"),
 	)
 	qt.Assert(t, qt.IsNil(err))
 	fasthttp.ReleaseResponse(resp)
-	qt.Assert(t, qt.Equals(reused, len("192.0.2.7, 10.0.0.1")+len("agent-1")))
+	qt.Assert(t, qt.Equals(reused, len("10.0.0.1, 192.0.2.7")+len("agent-1")))
 
 	select {
 	case <-events.done:

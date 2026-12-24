@@ -30,6 +30,10 @@ func (d *countingDoer) DoServiceOnBehalf(_ context.Context, _, _, _, _, _, _ str
 	return &authclient.BackgroundResponse{StatusCode: d.status, Body: d.body}, nil
 }
 
+func (d *countingDoer) DoServiceOnBehalfStream(ctx context.Context, audience, scope, sub, token, method, fullURL string, hdr http.Header, body []byte) (*authclient.StreamResponse, error) {
+	return streamFromBuffered(d.DoServiceOnBehalf(ctx, audience, scope, sub, token, method, fullURL, hdr, body))
+}
+
 func (d *countingDoer) DoServiceOnBehalfWithTimeout(ctx context.Context, _ time.Duration, audience, scope, sub, token, method, fullURL string, hdr http.Header, body []byte) (*authclient.BackgroundResponse, error) {
 	return d.DoServiceOnBehalf(ctx, audience, scope, sub, token, method, fullURL, hdr, body)
 }
@@ -46,7 +50,7 @@ func TestValidationAnswerRenderRecentCache(t *testing.T) {
 
 	const sid = "cache-sid"
 	err := app.Sessions().PutSession(context.Background(), sid, &session.Session{
-		Subject: "user-1", AccessToken: "tok", AccessExpiry: 1 << 62, CSRF: "c",
+		Subject: "user-1", AccessToken: "tok", AccessExpiry: 1 << 62,
 	})
 	qt.Assert(t, qt.IsNil(err))
 
@@ -85,7 +89,7 @@ func TestValidationAnswerRenderRecentCache(t *testing.T) {
 	// session → its own upstream round.
 	const otherSID = "cache-sid-2"
 	err = app.Sessions().PutSession(context.Background(), otherSID, &session.Session{
-		Subject: "user-2", AccessToken: "tok2", AccessExpiry: 1 << 62, CSRF: "c2",
+		Subject: "user-2", AccessToken: "tok2", AccessExpiry: 1 << 62,
 	})
 	qt.Assert(t, qt.IsNil(err))
 	resp, err := tc.Get("/api/portal/v1/signatures/sig-1/validation", tc.WithCookie("portal_session", otherSID))

@@ -25,9 +25,8 @@ const hostPrefix = "__Host-"
 // with hostPrefix: over TLS (as the trusted proxy reports it), and in every
 // environment but development, so a deployment whose proxy is not trusted still
 // names them so. Only a development edge reached over plain HTTP uses the plain
-// names. This is azugo's CookieDefaultSecurity rule; that option is not used
-// itself because it forces the anti-forgery cookie http-only and reads a cookie
-// by any of its prefixed names.
+// names. It is the rule ctx.Cookie applies by default, spelled out here because
+// this service reads its cookies by their exact names itself.
 func secureCookies(ctx *azugo.Context) bool {
 	return ctx.IsTLS() || !ctx.Env().IsDevelopment()
 }
@@ -43,18 +42,16 @@ func cookieName(ctx *azugo.Context, name string) string {
 }
 
 // readCookie is the value of the cookie this service set as name, read by its
-// exact name. Never ctx.Cookie.Get: given a plain name it answers a __Host- or
-// __Secure- copy before the plain one, and either can be planted by another host.
+// exact name, never by another prefix variant or the bare name where the cookie
+// is Secure: another host can plant either.
 func readCookie(ctx *azugo.Context, name string) string {
 	return string(ctx.Request().Header.Cookie(cookieName(ctx, name)))
 }
 
 // setSessionCookies writes the browser's session state: an http-only cookie
-// carrying only the opaque session id (never a token), and an app-readable
-// anti-forgery token the app echoes back in the request header on state-changing
-// calls. Both are SameSite=Lax, scoped to the whole site, and Secure and
-// host-prefixed wherever secureCookies says.
-func setSessionCookies(ctx *azugo.Context, name, sid, csrf string) {
+// carrying only the opaque session id (never a token), SameSite=Lax, scoped to
+// the whole site, and Secure and host-prefixed wherever secureCookies says.
+func setSessionCookies(ctx *azugo.Context, name, sid string) {
 	secure := secureCookies(ctx)
 
 	ctx.Cookie.Set(cookieName(ctx, name), sid,
@@ -63,22 +60,13 @@ func setSessionCookies(ctx *azugo.Context, name, sid, csrf string) {
 		azugo.CookieSameSiteLax,
 		azugo.CookiePath("/"),
 	)
-	ctx.Cookie.Set(cookieName(ctx, csrfCookieName), csrf,
-		azugo.CookieHTTPOnly(false),
-		azugo.CookieSecure(secure),
-		azugo.CookieSameSiteLax,
-		azugo.CookiePath("/"),
-	)
 }
 
-// clearSessionCookies expires both session cookies on the browser. The expiring
+// clearSessionCookies expires the session cookie on the browser. The expiring
 // cookie carries Secure as the one it replaces did: a browser ignores a
 // host-prefixed cookie without it, an expiring one included.
 func clearSessionCookies(ctx *azugo.Context, name string) {
-	secure := azugo.CookieSecure(secureCookies(ctx))
-
-	ctx.Cookie.Clear(cookieName(ctx, name), azugo.CookiePath("/"), secure)
-	ctx.Cookie.Clear(cookieName(ctx, csrfCookieName), azugo.CookiePath("/"), secure)
+	ctx.Cookie.Clear(cookieName(ctx, name), azugo.CookiePath("/"), azugo.CookieSecure(secureCookies(ctx)))
 }
 
 // bindBrowser answers the binding value of the browser starting a sign-in, and

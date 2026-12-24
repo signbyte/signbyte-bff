@@ -57,14 +57,14 @@ func TestMemorySessionRoundTrip(t *testing.T) {
 	_, err := store.GetSession(ctx, "unknown")
 	qt.Check(t, qt.ErrorIs(err, ErrNotFound))
 
-	sess := &Session{Subject: "user-1", AccessToken: "tok", CSRF: "csrf-1"}
+	sess := &Session{Subject: "user-1", AccessToken: "tok", RefreshToken: "refresh-1"}
 	qt.Assert(t, qt.IsNil(store.PutSession(ctx, "sid-1", sess)))
 
 	got, err := store.GetSession(ctx, "sid-1")
 	qt.Assert(t, qt.IsNil(err))
 	qt.Check(t, qt.Equals(got.Subject, "user-1"))
 	qt.Check(t, qt.Equals(got.AccessToken, "tok"))
-	qt.Check(t, qt.Equals(got.CSRF, "csrf-1"))
+	qt.Check(t, qt.Equals(got.RefreshToken, "refresh-1"))
 
 	qt.Assert(t, qt.IsNil(store.DeleteSession(ctx, "sid-1")))
 	_, err = store.GetSession(ctx, "sid-1")

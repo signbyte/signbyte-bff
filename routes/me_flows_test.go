@@ -57,7 +57,7 @@ func meWithFlows(t *testing.T, permitted []string, offered *clients.OfferedFlows
 	stored, err := session.MarshalKey(key)
 	qt.Assert(t, qt.IsNil(err))
 	qt.Assert(t, qt.IsNil(app.Sessions().PutSession(context.Background(), "test-sid", &session.Session{
-		Subject: "user-1", AccessToken: "tok", AccessExpiry: time.Now().Add(time.Hour).Unix(), CSRF: "test-csrf", Key: stored,
+		Subject: "user-1", AccessToken: "tok", AccessExpiry: time.Now().Add(time.Hour).Unix(), Key: stored,
 	})))
 
 	ta := azugo.NewTestApp(app.App)

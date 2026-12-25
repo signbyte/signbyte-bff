@@ -19,8 +19,9 @@ runs the service or integrates against it.
 - **go-gdpr-audit v1.5.0.** A record of access to personal data is no longer given up while the access audit is away: it
   is sent again after a wait that grows to 5 minutes, without a maximum. One that the access audit refuses as invalid is
   set aside and logged once.
-- **go-platform-kit v1.17.0.** In a logged address the values of `state`, `code`, `nonce`, `ticket`, tokens and other
+- **go-platform-kit v1.18.0.** In a logged address the values of `state`, `code`, `nonce`, `ticket`, tokens and other
   sign-in parameters read `[REDACTED]`; their names stay.
+  A request's trace no longer carries the caller's address; the request log keeps it (`source.ip`).
 - **`level` in every validation answer is the validation provider's own code** (`QESIG`, `ADESIG_QC`, ...) where it was a label (`QES`, `AdES`, `SEAL`). An answer cached before the upgrade keeps its label for up to `VALIDATION_CACHE_TTL`; a validation stored earlier keeps it for good.
 - **`go-validation-answer` v2.0.0** (was v1.1.6).
 

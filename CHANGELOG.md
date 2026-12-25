@@ -11,6 +11,7 @@ runs the service or integrates against it.
 
 - **Why a signing failed.** `GET /api/portal/v1/signings/{jobId}/status` answers `error: {code, providerMessage?}` on a failed signing, when the signing orchestrator says why.
 - **The signing provider's message on a refused archive timestamp.** `POST /api/portal/v1/documents/{id}/archive-timestamp` answers `422` with an `err:signing:*` code and the provider's own message as `detail`.
+- **A document can be out for one signing at a time.** `POST /api/portal/v1/envelopes/{id}/send` answers `409 err:document:inAnotherSigning` when one of the envelope's documents is in another open signing, and the envelope stays a draft. Needs the envelope service that goes with this release.
 - **A signing that can no longer be finished is marked.** On the dashboard, an open workflow whose documents' bytes are all deleted carries `"filesDeleted": true`. The read asks the document service about at most 20 documents that its chain listing does not hold.
 
 ### Changed

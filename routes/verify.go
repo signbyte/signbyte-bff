@@ -16,7 +16,7 @@ import (
 	docgate "github.com/gmb-lib/go-docgate"
 	"github.com/gmb-lib/go-platform-kit/correlation"
 	pkerrors "github.com/gmb-lib/go-platform-kit/errors"
-	answer "github.com/gmb-lib/go-validation-answer"
+	answer "github.com/gmb-lib/go-validation-answer/v2"
 
 	"github.com/signbyte/signbyte-bff/audit"
 )

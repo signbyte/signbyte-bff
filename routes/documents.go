@@ -3,6 +3,7 @@ package routes
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"math"
 	"mime/multipart"
@@ -432,12 +433,43 @@ func (r *router) archiveTimestamp(ctx *azugo.Context) {
 
 	out, err := r.Signflow().ArchiveTimestamp(ctx, obo, ctx.Params.String("id"), authCert)
 	if err != nil {
-		r.relayErr(ctx, err)
+		r.relayArchiveErr(ctx, err)
 
 		return
 	}
 
 	ctx.JSON(out)
+}
+
+// relayArchiveErr is relayErr for the archive-timestamp route, with one case of
+// its own: when the signing provider refuses, its message is shown to the person.
+// A detail decoded from another service is internal and its public mark does not
+// travel with it, so it is marked public again here, for that case alone.
+func (r *router) relayArchiveErr(ctx *azugo.Context, err error) {
+	var he *clients.HTTPError
+	if errors.As(err, &he) && he.StatusCode == fasthttp.StatusUnprocessableEntity {
+		if down, ok := pkerrors.ParseProblem([]byte(he.Body)); ok && isProviderRefusal(down) {
+			p := pkerrors.Relay(down, r.AppName, he.StatusCode)
+			pkerrors.WithPublicDetail(down.Detail)(p)
+			ctx.Error(p)
+
+			return
+		}
+	}
+
+	r.relayErr(ctx, err)
+}
+
+// isProviderRefusal tells the signing provider's refusal, relayed by the
+// orchestrator, from the other 422s of this route. It is a signing code the
+// orchestrator passed on from the service beneath it (the problem carries a hop
+// chain; the orchestrator's own problems carry none), other than that service's
+// own rejection of the upload, whose detail is internal. The refusal's code is
+// not listed here, since a deployment may name its own.
+func isProviderRefusal(p *pkerrors.Problem) bool {
+	code, ok := pkerrors.ParseCode(p.Code)
+
+	return ok && code.Domain == "signing" && len(p.Chain) > 0 && p.Code != "err:signing:uploadRejected"
 }
 
 // validateDocument validates the user's signed document on demand (an uploaded

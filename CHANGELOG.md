@@ -3,6 +3,31 @@
 Notable changes to this service, newest first, per release. This file is written for whoever
 runs the service or integrates against it.
 
+## v0.8.0
+
+**Deploy together with the signing orchestrator, the signing service and the web application that go with it:** `level` changes its values, and an older web application does not word them.
+
+### Added
+
+- **Why a signing failed.** `GET /api/portal/v1/signings/{jobId}/status` answers `error: {code, providerMessage?}` on a failed signing, when the signing orchestrator says why.
+- **The signing provider's message on a refused archive timestamp.** `POST /api/portal/v1/documents/{id}/archive-timestamp` answers `422` with an `err:signing:*` code and the provider's own message as `detail`.
+- **A signing that can no longer be finished is marked.** On the dashboard, an open workflow whose documents' bytes are all deleted carries `"filesDeleted": true`. The read asks the document service about at most 20 documents that its chain listing does not hold.
+
+### Changed
+
+- **go-gdpr-audit v1.5.0.** A record of access to personal data is no longer given up while the access audit is away: it
+  is sent again after a wait that grows to 5 minutes, without a maximum. One that the access audit refuses as invalid is
+  set aside and logged once.
+- **go-platform-kit v1.17.0.** In a logged address the values of `state`, `code`, `nonce`, `ticket`, tokens and other
+  sign-in parameters read `[REDACTED]`; their names stay.
+- **`level` in every validation answer is the validation provider's own code** (`QESIG`, `ADESIG_QC`, ...) where it was a label (`QES`, `AdES`, `SEAL`). An answer cached before the upgrade keeps its label for up to `VALIDATION_CACHE_TTL`; a validation stored earlier keeps it for good.
+- **`go-validation-answer` v2.0.0** (was v1.1.6).
+
+### Fixed
+
+- **A person with more than 100 documents no longer loses finished workflows from the dashboard.** A finished workflow is left out only when the whole document listing holds none of its documents, not the first page of 100. When a finished workflow's documents are not on the first page, the read asks the document service for further pages of 1000 (at most 10).
+- **A cancelled workflow no longer hides another one on the dashboard.** Where several workflows cover a document, a cancelled one is shown only when all of them are cancelled, so a later cancelled one does not replace the row of one still out for signing.
+
 ## v0.7.0
 
 A document's download is relayed as a stream, so a stored document of any size the document service keeps reaches the browser whole, and a download that cannot be completed ends in an error instead of a short file.

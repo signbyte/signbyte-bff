@@ -6,15 +6,24 @@ import (
 	"github.com/signbyte/signbyte-bff/clients"
 
 	"azugo.io/azugo"
+	"go.uber.org/zap"
 )
+
+// maxDocumentQuestions bounds how many documents one dashboard read asks the
+// document service about, one after another, to learn whether their bytes are
+// deleted. A row past the bound is left unmarked.
+const maxDocumentQuestions = 20
+
+// terminalEnvelope holds the envelope states nothing further can happen in.
+var terminalEnvelope = map[string]bool{"completed": true, "declined": true, "cancelled": true, "expired": true}
 
 // dashboardResponse is the composed dashboard read: everything the library
 // view renders, in one fetch, with the row model already enforced server-side —
 // ONE ROW PER DOCUMENT CHAIN. A chain covered by an envelope is represented by
 // that envelope and subtracted from the standalone list, so the browser can
 // never render a document next to the envelope that contains it; and where
-// several envelopes cover the same document, only the one that acted last
-// survives, so signing a document repeatedly does not multiply its rows.
+// several envelopes cover the same document, only one survives (see
+// latestPerChain), so signing a document repeatedly does not multiply its rows.
 type dashboardResponse struct {
 	// Tasks are the envelopes awaiting the user's signature as an invited signer.
 	Tasks []clients.SigningTask `json:"tasks"`
@@ -57,11 +66,18 @@ func (r *router) dashboard(ctx *azugo.Context) {
 
 		return
 	}
-	chains, err := r.Documents().ListChains(ctx, obo, 0, "")
+	chains, err := r.Documents().ListChains(ctx, obo, chainsFirstPage, "")
 	if err != nil {
 		r.relayErr(ctx, err)
 
 		return
+	}
+	// The rows are those of the first page; what is said about a workflow's
+	// documents needs the listing as far as it holds them.
+	known, whole := r.wholeListing(ctx, obo, envs.Envelopes, chains.Chains)
+	shown := envs.Envelopes
+	if whole {
+		shown = withoutDestroyedChains(shown, known)
 	}
 
 	// Subtract envelope-covered chains: an attached document id is the chain's
@@ -92,7 +108,7 @@ func (r *router) dashboard(ctx *azugo.Context) {
 
 	out := dashboardResponse{
 		Tasks:     tasks.Tasks,
-		Envelopes: withRetention(latestPerChain(withoutDestroyedChains(envs.Envelopes, chains.Chains)), chains.Chains),
+		Envelopes: withRetention(latestPerChain(shown), known),
 		Chains:    standalone,
 	}
 	if out.Tasks == nil {
@@ -101,7 +117,93 @@ func (r *router) dashboard(ctx *azugo.Context) {
 	if out.Envelopes == nil {
 		out.Envelopes = []clients.Summary{}
 	}
+
+	// The rows the person is asked to act on come first, so the bound on the
+	// questions is spent on them.
+	rows := make([]*clients.Summary, 0, len(out.Tasks)+len(out.Envelopes))
+	for i := range out.Tasks {
+		rows = append(rows, &out.Tasks[i].Envelope)
+	}
+	for i := range out.Envelopes {
+		rows = append(rows, &out.Envelopes[i])
+	}
+	r.markFilesDeleted(ctx, obo, rows, known)
+
 	ctx.JSON(&out)
+}
+
+// markFilesDeleted sets FilesDeleted on every open envelope row whose documents'
+// bytes are all deleted. A document missing from the chain listing only makes its
+// row a candidate: the listing is paged, so the document service is asked about
+// each such document, and only its own answer marks the row.
+func (r *router) markFilesDeleted(ctx *azugo.Context, obo clients.OnBehalf, rows []*clients.Summary, chains []clients.ChainRow) {
+	listed := chainIDs(chains)
+	deleted := map[string]bool{} // the answers of this read, by document id
+
+	for _, e := range rows {
+		if terminalEnvelope[e.Status] || len(e.DocIDs) == 0 || anyListed(e.DocIDs, listed) {
+			continue
+		}
+
+		all := true
+		for _, doc := range e.DocIDs {
+			gone, asked := deleted[doc]
+			if !asked && len(deleted) < maxDocumentQuestions {
+				gone = r.bytesDeleted(ctx, obo, doc)
+				deleted[doc] = gone
+			}
+			if !gone {
+				all = false
+
+				break
+			}
+		}
+		e.FilesDeleted = all
+	}
+}
+
+// bytesDeleted asks the document service whether a document's bytes are deleted.
+// The question is about the chain's live head, not the row the envelope names:
+// an uploaded source can be deleted while the signed file made from it is still
+// there. Only a head the service reports as expired is a yes. No answer, a server
+// error, or "not found" (which the service also answers to a caller without
+// access, while the bytes are kept for others) says nothing about the bytes.
+func (r *router) bytesDeleted(ctx *azugo.Context, obo clients.OnBehalf, id string) bool {
+	chain, err := r.Documents().GetChain(ctx, obo, id)
+	if err != nil {
+		ctx.Log().Debug("document state unavailable", zap.Error(err))
+
+		return false
+	}
+
+	return chain.Status == "expired"
+}
+
+// chainIDs indexes a chain listing: a chain is addressable by its root or its
+// live head.
+func chainIDs(chains []clients.ChainRow) map[string]bool {
+	ids := make(map[string]bool, len(chains)*2)
+	for _, c := range chains {
+		if c.ChainRootID != "" {
+			ids[c.ChainRootID] = true
+		}
+		if c.ID != "" {
+			ids[c.ID] = true
+		}
+	}
+
+	return ids
+}
+
+// anyListed reports whether any of the documents is in the listing's index.
+func anyListed(docs []string, listed map[string]bool) bool {
+	for _, doc := range docs {
+		if listed[doc] {
+			return true
+		}
+	}
+
+	return false
 }
 
 // withoutDestroyedChains drops a TERMINAL envelope none of whose documents
@@ -109,44 +211,22 @@ func (r *router) dashboard(ctx *azugo.Context) {
 // storage and the durable record's home is history, so a live-looking row would
 // only offer actions that answer 410 Gone. Three deliberate keeps, each earning
 // its place: an envelope with no documents yet is a row in its own right (a
-// draft being built); a NON-terminal envelope stays visible even over destroyed
-// storage — what its owner should see in that window is an open product
-// question, and silently hiding an in-flight workflow would answer it by
-// accident; and when the chain listing is empty nothing is dropped, so a
-// listing hiccup degrades to the old behaviour instead of an empty dashboard.
+// draft being built); a NON-terminal envelope stays on the dashboard even over
+// deleted bytes, as a closed row (see markFilesDeleted); and when the chain
+// listing is empty nothing is dropped, so a listing hiccup degrades to showing
+// every row instead of an empty dashboard. The caller gives it only a listing read
+// far enough to tell (see wholeListing).
 func withoutDestroyedChains(envs []clients.Summary, chains []clients.ChainRow) []clients.Summary {
 	if len(envs) == 0 || len(chains) == 0 {
 		return envs
 	}
 
-	// A chain is addressable by its root or its live head, same as the
-	// subtraction and retention joins above.
-	live := make(map[string]bool, len(chains)*2)
-	for _, c := range chains {
-		if c.ChainRootID != "" {
-			live[c.ChainRootID] = true
-		}
-		if c.ID != "" {
-			live[c.ID] = true
-		}
-	}
-
-	terminal := map[string]bool{"completed": true, "declined": true, "cancelled": true, "expired": true}
+	live := chainIDs(chains)
 
 	out := make([]clients.Summary, 0, len(envs))
 	for _, e := range envs {
-		if terminal[e.Status] && len(e.DocIDs) > 0 {
-			resolved := false
-			for _, doc := range e.DocIDs {
-				if live[doc] {
-					resolved = true
-
-					break
-				}
-			}
-			if !resolved {
-				continue
-			}
+		if terminalEnvelope[e.Status] && len(e.DocIDs) > 0 && !anyListed(e.DocIDs, live) {
+			continue
 		}
 		out = append(out, e)
 	}
@@ -156,7 +236,7 @@ func withoutDestroyedChains(envs []clients.Summary, chains []clients.ChainRow) [
 
 // withRetention stamps each envelope with the auto-delete instant of the SOONEST
 // of its documents, taken from the chain listing this same read already fetched.
-// The chain list is the FULL one, before envelope-covered chains are subtracted —
+// The chain list is the one before envelope-covered chains are subtracted —
 // which is the point: those are exactly the documents whose retention no other row
 // is left to state.
 //
@@ -207,8 +287,11 @@ func withRetention(envs []clients.Summary, chains []clients.ChainRow) []clients.
 }
 
 // latestPerChain keeps one envelope row per document chain: a document's row is
-// the envelope that last acted on it, and any older envelope over the same
+// the envelope that last acted on it, and any other envelope over the same
 // document is dropped, so one document can never occupy several rows at once.
+// A cancelled envelope never hides one that is not cancelled, however late it
+// acted: the other may still be out for signing. A document with cancelled
+// envelopes only keeps the latest of them.
 // Signing a document more than once would otherwise add a row each time while
 // the document itself stays single.
 //
@@ -224,7 +307,7 @@ func latestPerChain(envs []clients.Summary) []clients.Summary {
 	home := make(map[string]clients.Summary, len(envs))
 	for _, e := range envs {
 		for _, doc := range e.DocIDs {
-			if cur, seen := home[doc]; !seen || actedLater(e, cur) {
+			if cur, seen := home[doc]; !seen || hides(e, cur) {
 				home[doc] = e
 			}
 		}
@@ -243,6 +326,15 @@ func latestPerChain(envs []clients.Summary) []clients.Summary {
 	}
 
 	return out
+}
+
+// hides reports whether a is a document's row in place of b.
+func hides(a, b clients.Summary) bool {
+	if cancelled := a.Status == "cancelled"; cancelled != (b.Status == "cancelled") {
+		return !cancelled
+	}
+
+	return actedLater(a, b)
 }
 
 // actedLater reports whether a was mutated more recently than b, falling back to

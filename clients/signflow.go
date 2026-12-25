@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"strings"
 
-	answer "github.com/gmb-lib/go-validation-answer"
+	answer "github.com/gmb-lib/go-validation-answer/v2"
 )
 
 // Signflow is the client for the signing orchestrator — it conducts a signing job
@@ -76,7 +76,8 @@ type DigestRef struct {
 // VerificationMessage + SigningDeadline are set during the device-push
 // confirmation window (eID Scan) — the code and prompt the user matches on their
 // phone before authorizing, and the confirm-by deadline (epoch ms);
-// ContainerID/SignatureID are set on completion.
+// ContainerID/SignatureID are set on completion. Error is set only on a signing
+// that failed, when the orchestrator says why.
 type Job struct {
 	JobID               string      `json:"jobId"`
 	State               string      `json:"state"`
@@ -88,6 +89,15 @@ type Job struct {
 	Documents           []DigestRef `json:"documents,omitempty"`
 	ContainerID         string      `json:"containerId,omitempty"`
 	SignatureID         string      `json:"signatureId,omitempty"`
+	Error               *JobError   `json:"error,omitempty"`
+}
+
+// JobError is why a signing failed: the platform's code, which the app words in
+// the person's language, and the signing provider's own message when the
+// provider refused.
+type JobError struct {
+	Code            string `json:"code"`
+	ProviderMessage string `json:"providerMessage,omitempty"`
 }
 
 // ClientSignature is one in-browser (card) signature value for a document.

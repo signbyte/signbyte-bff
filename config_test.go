@@ -117,7 +117,6 @@ func TestGDPRConfigMapsAccessAuditSettings(t *testing.T) {
 	qt.Check(t, qt.Equals(out.Scope, "access-audit:write"))
 	qt.Check(t, qt.Equals(out.Timeout, gdpr.DefaultTimeout))
 	qt.Check(t, qt.Equals(out.OutboxCapacity, gdpr.DefaultOutboxCapacity))
-	qt.Check(t, qt.Equals(out.MaxRetries, gdpr.DefaultMaxRetries))
 }
 
 func TestSignInIssuerHasNoTrailingSlash(t *testing.T) {

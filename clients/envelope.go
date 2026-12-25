@@ -85,6 +85,10 @@ type Summary struct {
 	// time-to-live at all, which reads as "this is kept forever" for exactly the
 	// documents a workflow has touched.
 	RetentionUntil string `json:"retentionUntil,omitempty"`
+	// FilesDeleted says that the workflow is still open but the bytes of every one
+	// of its documents are deleted, so it cannot be finished. Like RetentionUntil
+	// it is filled in by the composer of the view, from the document service.
+	FilesDeleted bool `json:"filesDeleted,omitempty"`
 }
 
 // List is a page of envelopes plus the cursor for the next page.

@@ -303,3 +303,31 @@ func TestDashboardDropsTerminalEnvelopesOverDestroyedChains(t *testing.T) {
 	// absent from the composed view.
 	qt.Check(t, qt.Not(qt.SliceContains(ids, "env-dead")))
 }
+
+// A cancelled envelope never hides one that is not cancelled, whichever acted
+// later and in whichever order they are listed.
+func TestLatestPerChainCancelledHidesNothingElse(t *testing.T) {
+	row := func(id, status, at string) clients.Summary {
+		return clients.Summary{ID: id, Status: status, UpdatedAt: at, DocIDs: []string{"doc-1"}}
+	}
+	const earlier, later = "2026-01-01T00:00:00Z", "2026-01-02T00:00:00Z"
+
+	for _, c := range []struct {
+		name         string
+		older, newer clients.Summary
+		want         string
+	}{
+		{"sent, then cancelled", row("a", "sent", earlier), row("b", "cancelled", later), "a"},
+		{"completed, then cancelled", row("a", "completed", earlier), row("b", "cancelled", later), "a"},
+		{"two cancelled", row("a", "cancelled", earlier), row("b", "cancelled", later), "b"},
+		{"cancelled, then draft", row("a", "cancelled", earlier), row("b", "draft", later), "b"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			for _, in := range [][]clients.Summary{{c.older, c.newer}, {c.newer, c.older}} {
+				out := latestPerChain(in)
+				qt.Assert(t, qt.HasLen(out, 1))
+				qt.Check(t, qt.Equals(out[0].ID, c.want))
+			}
+		})
+	}
+}

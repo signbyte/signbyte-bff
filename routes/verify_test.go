@@ -217,6 +217,21 @@ func TestVerifyHappyPathNormalizesAndEmitsEvidence(t *testing.T) {
 	qt.Check(t, qt.Equals(ev.SizeBytes, int64(len(signedSamplePDF()))))
 }
 
+// The level is the provider's own code, for the document and for each signature.
+func TestVerifyAnswersTheProvidersLevelCode(t *testing.T) {
+	stub := &verifyStubDoer{status: 200, body: []byte(strings.Replace(sampleV2Report, `"QESIG"`, `"ADESEAL_QC"`, 1))}
+	app := verifyTestApp(t, stub, nil)
+	app.Start(t)
+	defer app.Stop()
+
+	resp := postVerify(t, app, "signed.pdf", signedSamplePDF())
+	defer fasthttp.ReleaseResponse(resp)
+	qt.Assert(t, qt.Equals(resp.StatusCode(), fasthttp.StatusOK))
+
+	// Once on the answer itself and once on its one signature.
+	qt.Check(t, qt.Equals(strings.Count(string(resp.Body()), `"level":"ADESEAL_QC"`), 2))
+}
+
 func TestVerifyUnsignedPDFRejected(t *testing.T) {
 	stub := &verifyStubDoer{status: 200, body: []byte(sampleV2Report)}
 	app := verifyTestApp(t, stub, nil)

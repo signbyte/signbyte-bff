@@ -7,10 +7,10 @@ require (
 	azugo.io/core v0.52.3
 	github.com/gmb-lib/go-authbyte v0.54.0
 	github.com/gmb-lib/go-docgate v1.0.8
-	github.com/gmb-lib/go-gdpr-audit v1.4.0
-	github.com/gmb-lib/go-platform-kit v1.16.0
+	github.com/gmb-lib/go-gdpr-audit v1.5.0
+	github.com/gmb-lib/go-platform-kit v1.18.0
 	github.com/gmb-lib/go-sec-events v1.5.0
-	github.com/gmb-lib/go-validation-answer v1.1.6
+	github.com/gmb-lib/go-validation-answer/v2 v2.0.0
 	github.com/go-quicktest/qt v1.102.0
 	github.com/redis/go-redis/v9 v9.24.1
 	github.com/spf13/cobra v1.10.2

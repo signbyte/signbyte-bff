@@ -30,6 +30,26 @@ func TestSigningFailureReasonReachesTheBrowser(t *testing.T) {
 			`{"jobId":"job-1","state":"FAILED","error":{"code":"err:upstream:unavailable"}}`,
 			`"error":{"code":"err:upstream:unavailable"}`,
 		},
+		{
+			"cancelled while confirming",
+			`{"jobId":"job-1","state":"FAILED","error":{"code":"err:signing:envelopeCancelled"}}`,
+			`"error":{"code":"err:signing:envelopeCancelled"}`,
+		},
+		{
+			"declined while confirming",
+			`{"jobId":"job-1","state":"FAILED","error":{"code":"err:signing:envelopeDeclined"}}`,
+			`"error":{"code":"err:signing:envelopeDeclined"}`,
+		},
+		{
+			"expired while confirming",
+			`{"jobId":"job-1","state":"FAILED","error":{"code":"err:signing:envelopeExpired"}}`,
+			`"error":{"code":"err:signing:envelopeExpired"}`,
+		},
+		{
+			"signed already",
+			`{"jobId":"job-1","state":"FAILED","error":{"code":"err:signing:slotSigned"}}`,
+			`"error":{"code":"err:signing:slotSigned"}`,
+		},
 		{"no reason", `{"jobId":"job-1","state":"SIGNING"}`, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

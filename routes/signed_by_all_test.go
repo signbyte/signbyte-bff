@@ -226,7 +226,8 @@ func TestGetEnvelopeShowsConfirmedFilesToACoSigner(t *testing.T) {
 // The document service's mark on an inner file reaches the page wherever inner
 // files are answered; an unmarked file gets no field.
 func TestInnerFilesKeepTheNotSignedByAllMark(t *testing.T) {
-	inner := `"innerFiles":[{"name":"a.txt","size":1},{"name":"b.txt","size":1,"notSignedByAll":true}]`
+	inner := `"innerFiles":[{"name":"a.txt","size":1},{"name":"b.txt","size":1,"notSignedByAll":true},` +
+		`{"name":"c.asice","size":1,"notSignedByAll":true,"holdsUnsignedFile":true}]`
 	doer := &routingDoer{routes: []routedResponse{
 		{method: http.MethodGet, contains: "/documents/doc-1/chain", status: 200, body: []byte(`{"id":"doc-1",` + inner + `}`)},
 		{method: http.MethodGet, contains: "/documents/doc-1", status: 200, body: []byte(`{"id":"doc-1",` + inner + `}`)},
@@ -266,10 +267,12 @@ func TestInnerFilesKeepTheNotSignedByAllMark(t *testing.T) {
 				InnerFiles []map[string]any `json:"innerFiles"`
 			}
 			qt.Assert(t, qt.IsNil(json.Unmarshal(resp.Body(), &out)), qt.Commentf("%d %s", resp.StatusCode(), resp.Body()))
-			qt.Assert(t, qt.Equals(len(out.InnerFiles), 2))
-			_, has := out.InnerFiles[0]["notSignedByAll"]
-			qt.Check(t, qt.IsFalse(has))
-			qt.Check(t, qt.Equals(out.InnerFiles[1]["notSignedByAll"], any(true)))
+			// Whole objects: a mark that is not set has no field.
+			qt.Check(t, qt.DeepEquals(out.InnerFiles, []map[string]any{
+				{"name": "a.txt", "size": 1.0},
+				{"name": "b.txt", "size": 1.0, "notSignedByAll": true},
+				{"name": "c.asice", "size": 1.0, "notSignedByAll": true, "holdsUnsignedFile": true},
+			}))
 		})
 	}
 }

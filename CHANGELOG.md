@@ -12,7 +12,8 @@ and signing works as before.
 ### Added
 
 - **A file in a signed container that not every signer signed is shown.** Wherever `innerFiles[]` are answered, such a
-  file carries `notSignedByAll: true`.
+  file carries `notSignedByAll: true`. A signed container put beside other files, with such a file inside it, carries it
+  too, and `holdsUnsignedFile: true` beside it. It is confirmed by its own name, like the others.
 - **Signing it takes a confirmation.** `POST /api/portal/v1/envelopes/{id}/slots/{slot}/sign` takes `confirmedFiles`
   (file names) and the begun signing answers the ones accepted. Without it the signing service refuses
   `409 err:signing:filesNotSignedByAll`. **What to do:** a client that signs containers received from outside sends the

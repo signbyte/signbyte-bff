@@ -64,9 +64,12 @@ type InnerFile struct {
 	MediaType string `json:"mediaType,omitempty"`
 	Size      int64  `json:"size,omitempty"`
 	// NotSignedByAll marks a file of a signed container that at least one of its
-	// signatures does not cover. The document service says so; absent means
-	// nothing is marked.
+	// signatures does not cover, or that HoldsUnsignedFile. The document service
+	// says so; absent means nothing is marked.
 	NotSignedByAll bool `json:"notSignedByAll,omitempty"`
+	// HoldsUnsignedFile says that the file is marked only for what is inside it: it
+	// is a signed container itself, with a file that not everybody signed.
+	HoldsUnsignedFile bool `json:"holdsUnsignedFile,omitempty"`
 }
 
 // DocSummary is one document as it appears in a listing. It is a deliberately

@@ -16,8 +16,9 @@ import (
 // failure in place of the refusal. So a refusal of an upload reads and discards the rest
 // of the body first, up to the most the route takes, and only then answers.
 
-// uploadDrainChunk is the most read from the request's body in one read.
-const uploadDrainChunk = 64 << 10
+// uploadDrainChunk is the most read from the request's body in one read. Small:
+// every sender that stalls while being refused keeps one until the read timeout.
+const uploadDrainChunk = 4 << 10
 
 // errBodyOverBound ends a drain at the most an upload route takes.
 var errBodyOverBound = errors.New("the request's body is larger than the route takes")
@@ -92,5 +93,12 @@ func drainRefusedUpload(bound int64, next azugo.RequestHandler) azugo.RequestHan
 		if !drainRequestBody(ctx.Context(), bound) {
 			ctx.Context().SetConnectionClose()
 		}
+	}
+}
+
+// drainRefused is drainRefusedUpload for a group of routes.
+func drainRefused(bound int64) azugo.RequestHandlerFunc {
+	return func(next azugo.RequestHandler) azugo.RequestHandler {
+		return drainRefusedUpload(bound, next)
 	}
 }

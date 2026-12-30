@@ -115,11 +115,20 @@ type Configuration struct {
 	DocumentUploadMaxBytes int64 `mapstructure:"document_upload_max_bytes" validate:"gt=0"`
 	// VerifyRatePerMinute + VerifyRateBurst shape the per-client-IP rate limit
 	// on the public verify route; VerifyConcurrentPerIP caps in-flight verify
-	// requests per client IP (a verification legitimately runs tens of
-	// seconds — one slow request must not become a cheap resource pin).
+	// requests per client IP, an IPv6 one counted by its /64 (a verification
+	// legitimately runs tens of seconds — one slow request
+	// must not become a cheap resource pin).
 	VerifyRatePerMinute   float64 `mapstructure:"verify_rate_per_minute" validate:"gt=0"`
 	VerifyRateBurst       int     `mapstructure:"verify_rate_burst" validate:"gt=0"`
 	VerifyConcurrentPerIP int     `mapstructure:"verify_concurrent_per_ip" validate:"gt=0"`
+	// VerifyUploadBytesTotal is the most bytes of the files the public verify has
+	// received, of all clients together, that are held at once
+	// (VERIFY_UPLOAD_BYTES_TOTAL); over it the answer is 503. At least one request
+	// of the largest file fits.
+	VerifyUploadBytesTotal int64 `mapstructure:"verify_upload_bytes_total" validate:"gt=0"`
+	// VerifyChecksAtOnce is how many of those files are computed on at once
+	// (VERIFY_CHECKS_AT_ONCE).
+	VerifyChecksAtOnce int `mapstructure:"verify_checks_at_once" validate:"gt=0"`
 
 	// FileReadTimeout is the most the read of one uploaded file's request body may
 	// take from the moment the route starts reading it, whatever the sender's speed
@@ -222,6 +231,8 @@ func (c *Configuration) Bind(_ string, v *viper.Viper) {
 	v.SetDefault("verify_rate_per_minute", 6.0)
 	v.SetDefault("verify_rate_burst", 3)
 	v.SetDefault("verify_concurrent_per_ip", 1)
+	v.SetDefault("verify_upload_bytes_total", int64(128<<20))
+	v.SetDefault("verify_checks_at_once", 4)
 	_ = v.BindEnv("signer_base_url", "SIGNER_BASE_URL")
 	_ = v.BindEnv("signer_audience", "SIGNER_AUDIENCE")
 	v.SetDefault("signer_flows_ttl", time.Minute)
@@ -232,6 +243,8 @@ func (c *Configuration) Bind(_ string, v *viper.Viper) {
 	_ = v.BindEnv("verify_rate_per_minute", "VERIFY_RATE_PER_MINUTE")
 	_ = v.BindEnv("verify_rate_burst", "VERIFY_RATE_BURST")
 	_ = v.BindEnv("verify_concurrent_per_ip", "VERIFY_CONCURRENT_PER_IP")
+	_ = v.BindEnv("verify_upload_bytes_total", "VERIFY_UPLOAD_BYTES_TOTAL")
+	_ = v.BindEnv("verify_checks_at_once", "VERIFY_CHECKS_AT_ONCE")
 
 	// Uploads read under a moving minimum-rate deadline.
 	v.SetDefault("file_read_timeout", 10*time.Minute)
@@ -274,9 +287,17 @@ func (c *Configuration) Validate(valid *validation.Validate) error {
 	if err := c.validateFileRead(); err != nil {
 		return err
 	}
+	if c.VerifyUploadBytesTotal-MultipartOverheadBytes < c.VerifyMaxBytes {
+		return fmt.Errorf("VERIFY_UPLOAD_BYTES_TOTAL must be at least VERIFY_MAX_BYTES plus %d, so that one file of the limit fits (got %d and %d)",
+			MultipartOverheadBytes, c.VerifyUploadBytesTotal, c.VerifyMaxBytes)
+	}
 
 	return valid.Struct(c)
 }
+
+// MultipartOverheadBytes is the room a multipart upload request may add to its
+// file: the boundaries, the part headers and the form's few small fields.
+const MultipartOverheadBytes = 1 << 20
 
 // validateFileRead refuses a read of an uploaded file that could never begin or never
 // end, naming the setting: a window, a ceiling or a minimum rate of zero.

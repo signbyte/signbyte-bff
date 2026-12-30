@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net/url"
 	"slices"
+	"time"
 
 	"azugo.io/azugo"
 	azugocfg "azugo.io/azugo/config"
@@ -25,8 +26,15 @@ import (
 type router struct {
 	*portalapi.App
 
-	// verifyGate caps concurrent public verify requests per client IP.
+	// verifyGate caps concurrent public verify requests per client.
 	verifyGate *inflightGate
+	// verifyBytes and verifyPlaces bound what the public verify holds and computes
+	// for all clients together; checkWait and coverageWait are how long a check
+	// waits for a place.
+	verifyBytes  *byteBudget
+	verifyPlaces places
+	checkWait    time.Duration
+	coverageWait time.Duration
 
 	// uploadSlots counts each person's open document uploads against FILES_PER_PERSON.
 	uploadSlots *uploadSlots
@@ -39,10 +47,21 @@ type router struct {
 // login endpoints establish it; the rest require a valid session cookie. A
 // state-changing request a page of another origin sent is refused.
 func Init(a *portalapi.App) error {
+	_, err := register(a)
+
+	return err
+}
+
+// register is Init, answering the router it built.
+func register(a *portalapi.App) (*router, error) {
 	r := &router{
-		App:         a,
-		verifyGate:  newInflightGate(a.Config().VerifyConcurrentPerIP),
-		uploadSlots: newUploadSlots(a.Config().FilesPerPerson),
+		App:          a,
+		verifyGate:   newInflightGate(a.Config().VerifyConcurrentPerIP),
+		verifyBytes:  newByteBudget(a.Config().VerifyUploadBytesTotal),
+		verifyPlaces: make(places, a.Config().VerifyChecksAtOnce),
+		checkWait:    verifyCheckWait,
+		coverageWait: verifyCoverageWait,
+		uploadSlots:  newUploadSlots(a.Config().FilesPerPerson),
 	}
 
 	// For every route below: a state-changing request the browser marks as sent
@@ -75,12 +94,15 @@ func Init(a *portalapi.App) error {
 
 	// Public verify (anonymous by design): anyone may check a signed document
 	// without an account. No session — the anonymous-abuse gap is closed
-	// by a per-client-IP token bucket here plus the in-handler concurrency gate
+	// by a per-client token bucket here plus the in-handler concurrency gates
 	// and size caps; everything else on this surface stays session-gated.
 	pub := v1.Group("")
 	// Outside the limiter on purpose: it sees the refusal the limiter wrote and
 	// records it as a typed security event (the edge's anonymous-abuse signal).
 	pub.Use(r.edgeBlockEvents())
+	// Outside the limiter too: a sender of a large file reads its refusal, and the
+	// route's own, only when the rest of the file is taken from it first.
+	pub.Use(drainRefused(a.Config().VerifyMaxBytes + multipartOverheadBytes))
 	pub.Use(middleware.RateLimit(&azugocfg.RateLimit{
 		Enabled:  true,
 		Strategy: "token-bucket",
@@ -91,8 +113,8 @@ func Init(a *portalapi.App) error {
 		middleware.RateLimitKeyGenerator(func(ctx *azugo.Context) (string, error) {
 			// An unresolvable address still gets limited — everyone without an
 			// address shares one bucket rather than bypassing the limiter.
-			if ip := verifyClientIP(ctx); ip != "" {
-				return ip, nil
+			if client := verifyClientKey(ctx); client != "" {
+				return client, nil
 			}
 
 			return "unknown", nil
@@ -166,7 +188,7 @@ func Init(a *portalapi.App) error {
 	authed.Post("/envelopes/{id}/slots/{slot}/decline", r.declineEnvelopeSlot)
 	authed.Post("/envelopes/{id}/slots/{slot}/sign", r.signEnvelopeSlot)
 
-	return nil
+	return r, nil
 }
 
 // edgeBlockEvents wraps the public (anonymous) group from OUTSIDE the rate

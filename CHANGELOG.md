@@ -3,6 +3,58 @@
 Notable changes to this service, newest first, per release. This file is written for whoever
 runs the service or integrates against it.
 
+## v0.9.0
+
+**Deploy the document store, the envelope service and the signing service that go with it first** (their database
+migrations before them), **then this service, then the web application.** With an older one of them nothing is marked
+and signing works as before.
+
+### Added
+
+- **A file in a signed container that not every signer signed is shown.** Wherever `innerFiles[]` are answered, such a
+  file carries `notSignedByAll: true`. A signed container put beside other files, with such a file inside it, carries it
+  too, and `holdsUnsignedFile: true` beside it. It is confirmed by its own name, like the others.
+- **Signing it takes a confirmation.** `POST /api/portal/v1/envelopes/{id}/slots/{slot}/sign` takes `confirmedFiles`
+  (file names) and the begun signing answers the ones accepted. Without it the signing service refuses
+  `409 err:signing:filesNotSignedByAll`. **What to do:** a client that signs containers received from outside sends the
+  names of the marked files the person agreed to sign.
+- **The confirmation is on the envelope.** `slots[].confirmedFiles` in `GET /api/portal/v1/envelopes/{id}`. When it
+  cannot be recorded, the begun signing is abandoned and the call fails.
+- **The public check names them.** `POST /api/portal/v1/verify` answers `filesNotSignedByAll` beside the validation
+  answer, which is unchanged.
+- **The public check is bounded for all clients together.** `VERIFY_UPLOAD_BYTES_TOTAL` (default 128 MiB) is how many
+  bytes of their files are held at once, counted as they arrive, and `VERIFY_CHECKS_AT_ONCE` (default `4`) how many are
+  computed on at once; over either the answer is `503 err:verify:busy` with `Retry-After`. A sender that stops, and the
+  wait for the signing service, take no place from anyone. **What to do:** raise the bytes only with the memory given to
+  the service; the start stops if they are less than `VERIFY_MAX_BYTES` plus 1 MiB.
+
+### Changed
+
+- **A PDF without a signature is answered `422 err:verify:notSigned` by the public check, also when it is damaged**; it
+  was `err:verify:malformed`. A blank form with an empty place to sign was taken as signed and sent to the provider; it
+  now gets the same `notSigned`. **What to do:** a client that told "damaged" from "not signed" by these codes now reads
+  both as not signed.
+- **`PASSED` needs every counted signature listed.** A validation report that counts more or fewer signatures than it
+  lists is answered `INDETERMINATE`.
+- go-asice v1.8.0, go-docgate v1.0.9, go-validation-answer v2.0.1, go-authbyte v0.58.0, go-gdpr-audit v1.6.0 and
+  go-sec-events v1.6.0.
+
+### Security
+
+- **The public check reads less of a container:** a file list or a signature file that unpacks to more than 8 MiB, all of
+  them together to more than 16 MiB, or that hold more than 100,000 XML elements and attributes, is refused,
+  `413 err:verify:fileTooLarge`. So is a container that unpacks to more than 128 MiB in all, the signed files counted. The
+  answer now says that the container holds more than this check reads, not that the file exceeds the size limit.
+- **A packed upload is refused.** `POST /api/portal/v1/verify` and `POST /api/portal/v1/documents` answer a body sent
+  with a `Content-Encoding` other than `identity` with `415` (`err:verify:encodedBody`, `err:files:encodedBody`) without
+  reading it: a few kilobytes unpacked to a file of the whole limit, outside what the bounds count. **What to do:** a
+  client that packs what it uploads sends it as it is.
+- **An IPv6 client of the public check is counted by its /64 network,** in the rate limit and in the one check at a time:
+  before, each address had its own allowance.
+- **A small PDF can no longer make the public check use much memory:** a PDF is no longer parsed, only looked at for a
+  signature.
+- **An access record given while the service stops is no longer lost without a word.** Nothing to set.
+
 ## v0.8.1
 
 ### Changed

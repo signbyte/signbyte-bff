@@ -61,6 +61,9 @@ type BeginInput struct {
 	// in-browser flow.
 	PostAuthRedirect  string `json:"postAuthRedirect,omitempty"`
 	AuthErrorRedirect string `json:"authErrorRedirect,omitempty"`
+	// ConfirmedFiles names the files the person confirmed they sign although not
+	// every signature in the container covers them.
+	ConfirmedFiles []string `json:"confirmedFiles,omitempty"`
 }
 
 // DigestRef is one per-document digest the in-browser client must sign.
@@ -90,6 +93,9 @@ type Job struct {
 	ContainerID         string      `json:"containerId,omitempty"`
 	SignatureID         string      `json:"signatureId,omitempty"`
 	Error               *JobError   `json:"error,omitempty"`
+	// ConfirmedFiles is set on a begun signing: the files not signed by all that
+	// the orchestrator accepted as confirmed.
+	ConfirmedFiles []string `json:"confirmedFiles,omitempty"`
 }
 
 // JobError is why a signing failed: the platform's code, which the app words in

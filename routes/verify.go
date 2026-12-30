@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"net"
 	"strings"
 	"sync"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"github.com/valyala/fasthttp"
 	"go.uber.org/zap"
 
+	asice "github.com/gmb-lib/go-asice"
 	docgate "github.com/gmb-lib/go-docgate"
 	"github.com/gmb-lib/go-platform-kit/correlation"
 	pkerrors "github.com/gmb-lib/go-platform-kit/errors"
@@ -28,6 +30,22 @@ func verifyFileTooLarge(ctx *azugo.Context) {
 		pkerrors.WithStatus(fasthttp.StatusRequestEntityTooLarge),
 		pkerrors.WithTitle("File too large"),
 		pkerrors.WithPublicDetail("the file exceeds the size limit")))
+}
+
+// verifyBusyRetryAfter is what a person refused because the check is full is told
+// to wait, in seconds, before asking again.
+const verifyBusyRetryAfter = 5
+
+// verifyBusy is the answer when the service holds or computes as much of the
+// public check as it may.
+func verifyBusy() error {
+	return &busyProblem{
+		Problem: pkerrors.NewProblem("err:verify:busy",
+			pkerrors.WithStatus(fasthttp.StatusServiceUnavailable),
+			pkerrors.WithTitle("Too busy to check now"),
+			pkerrors.WithPublicDetail("the service is checking as much as it can — try again shortly")),
+		retryAfter: verifyBusyRetryAfter,
+	}
 }
 
 // verifyDocument — POST /api/portal/v1/verify (multipart: file). PUBLIC — the
@@ -48,19 +66,44 @@ func (r *router) verifyDocument(ctx *azugo.Context) {
 		return
 	}
 
+	if refuseEncodedBody(ctx, "err:verify:encodedBody") {
+		return
+	}
+
 	ip := verifyClientIP(ctx)
-	if !r.verifyGate.acquire(ip) {
+	client := verifyClientKey(ctx)
+	if !r.verifyGate.acquire(client) {
 		ctx.Error(pkerrors.NewProblem("err:verify:tooManyRequests",
 			pkerrors.WithStatus(fasthttp.StatusTooManyRequests),
 			pkerrors.WithTitle("Too many requests"),
 			pkerrors.WithPublicDetail("another verification is already running for this address — wait for it to finish")))
 		return
 	}
-	defer r.verifyGate.release(ip)
+	defer r.verifyGate.release(client)
 
 	// Hold the whole request to the file cap plus the multipart framing, before
 	// the form is first read; the framework answers 413 over it.
-	ctx.SetMaxBodySize(int(r.Config().VerifyMaxBytes + multipartOverheadBytes))
+	limit := int(r.Config().VerifyMaxBytes + multipartOverheadBytes)
+	ctx.SetMaxBodySize(limit)
+
+	// What all clients together may have held is charged as this body arrives, and
+	// given back however the request ends.
+	held, err := r.readVerifyBody(ctx, limit)
+	defer r.verifyBytes.give(held)
+	if err != nil {
+		var tooLarge azugo.RequestEntityTooLargeError
+		switch {
+		case errors.Is(err, errVerifyNoRoom):
+			ctx.Error(verifyBusy())
+		case errors.As(err, &tooLarge):
+			closeAfter(ctx)
+			verifyFileTooLarge(ctx)
+		default:
+			closeAfter(ctx)
+			ctx.Error(azugo.BadRequestError{Description: "unable to read request body", Err: err})
+		}
+		return
+	}
 
 	files, err := ctx.Form.Files("file")
 	if err != nil {
@@ -115,14 +158,23 @@ func (r *router) verifyDocument(ctx *azugo.Context) {
 	// The document gate: only a signed PDF or a signed, well-formed ASiC-E is
 	// forwarded — everything else is rejected here with a typed reason, so
 	// garbage never consumes provider quota.
-	if _, err := docgate.Check(docgate.ModeVerify, fh.Filename, data, docgate.WithMaxBytes(maxBytes)); err != nil {
+	if !r.verifyPlaces.do(ctx, r.checkWait, func() {
+		_, err = docgate.Check(docgate.ModeVerify, fh.Filename, data,
+			docgate.WithMaxBytes(maxBytes), docgate.WithContainerLimits(verifyContainerLimits))
+	}) {
+		ctx.Error(verifyBusy())
+		return
+	}
+	if err != nil {
 		r.recordVerify(ctx, ip, fh.Size, sha, "rejected", "")
 		switch {
 		case errors.Is(err, docgate.ErrTooLarge):
+			// The file's own size passed above, so this is about what is inside
+			// the container.
 			ctx.Error(pkerrors.NewProblem("err:verify:fileTooLarge",
 				pkerrors.WithStatus(fasthttp.StatusRequestEntityTooLarge),
 				pkerrors.WithTitle("File too large"),
-				pkerrors.WithPublicDetail("the file exceeds the size limit")))
+				pkerrors.WithPublicDetail("the container holds more than this check reads")))
 		case errors.Is(err, docgate.ErrNoSignature):
 			ctx.Error(pkerrors.NewProblem("err:verify:notSigned",
 				pkerrors.WithStatus(fasthttp.StatusUnprocessableEntity),
@@ -192,7 +244,45 @@ func (r *router) verifyDocument(ctx *azugo.Context) {
 	v.ValidatedAt = time.Now().UTC().Format(time.RFC3339)
 
 	r.recordVerify(ctx, ip, fh.Size, sha, v.Verdict, res.SessionID)
-	ctx.JSON(v)
+	// Without the list the answer would read as "all signed", so it is read or the
+	// check is answered busy.
+	var notByAll []string
+	if !r.verifyPlaces.do(ctx, r.coverageWait, func() { notByAll = filesNotSignedByAll(data) }) {
+		ctx.Error(verifyBusy())
+		return
+	}
+	ctx.JSON(verifyAnswer{Validation: v, FilesNotSignedByAll: notByAll})
+}
+
+// verifyContainerLimits bounds what the public check reads of a container itself,
+// unpacked: each entry of its file list and signature files to 8 MiB, and all of
+// their XML together to 16 MiB. Anybody may send a file here and a small one can
+// unpack to much, so the total is far under the 48 MiB the container library
+// allows by default, and still holds two signature files of nearly that size. The
+// library's bound on XML elements and attributes stands. The files that were
+// signed count only toward the library's bound on what a container unpacks to in all.
+var verifyContainerLimits = asice.Limits{MaxEntryBytes: 8 << 20, MaxXMLBytes: 16 << 20}
+
+// verifyAnswer is the public check's answer: the shared validation answer,
+// unchanged, and beside it what this service reads from the container itself.
+type verifyAnswer struct {
+	*answer.Validation
+
+	FilesNotSignedByAll []string `json:"filesNotSignedByAll,omitempty"`
+}
+
+// filesNotSignedByAll names the files of a signed container that at least one of
+// its signatures does not cover, a file changed after signing among them. A
+// damaged container is looked at too: the validator finds a signed file by its
+// content and may pass one whose files were renamed. None when the file is no
+// container this can read. The names are never logged.
+func filesNotSignedByAll(data []byte) []string {
+	c, err := asice.Coverage(data, asice.WithLimits(verifyContainerLimits))
+	if err != nil {
+		return nil
+	}
+
+	return c.NotCoveredByAll()
 }
 
 // recordVerify emits the abuse-evidence event for one verify request,
@@ -223,6 +313,22 @@ func verifyClientIP(ctx *azugo.Context) string {
 	}
 
 	return ""
+}
+
+// verifyClientKey is what the public check's limits count a caller by: an IPv4
+// address by itself, an IPv6 address by its /64 network, which is what one
+// subscriber is given and can pick addresses in at will. Empty when there is no
+// address.
+func verifyClientKey(ctx *azugo.Context) string {
+	ip := ctx.IP()
+	if ip == nil {
+		return ""
+	}
+	if ip.To4() != nil {
+		return ip.String()
+	}
+
+	return ip.Mask(net.CIDRMask(64, 128)).String() + "/64"
 }
 
 // inflightGate caps concurrently running requests per client key. A public

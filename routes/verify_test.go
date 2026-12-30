@@ -270,6 +270,7 @@ func TestVerifyTooLargeRejectedBeforeUpstream(t *testing.T) {
 	defer fasthttp.ReleaseResponse(resp)
 	qt.Assert(t, qt.Equals(resp.StatusCode(), fasthttp.StatusRequestEntityTooLarge))
 	qt.Check(t, qt.IsTrue(strings.Contains(string(resp.Body()), "err:verify:fileTooLarge")))
+	qt.Check(t, qt.StringContains(string(resp.Body()), "the file exceeds the size limit"))
 	qt.Check(t, qt.Equals(stub.calls, 0))
 }
 
@@ -303,6 +304,7 @@ func TestVerifyBodyOverLimitIsFileTooLarge(t *testing.T) {
 		qt.Check(t, qt.Equals(resp.StatusCode(), fasthttp.StatusRequestEntityTooLarge))
 		qt.Check(t, qt.IsTrue(strings.Contains(string(resp.Header.ContentType()), "problem+json")))
 		qt.Check(t, qt.IsTrue(strings.Contains(string(resp.Body()), "err:verify:fileTooLarge")))
+		qt.Check(t, qt.StringContains(string(resp.Body()), "the file exceeds the size limit"))
 		qt.Check(t, qt.Equals(stub.calls, 0))
 		fasthttp.ReleaseResponse(resp)
 		app.Stop()

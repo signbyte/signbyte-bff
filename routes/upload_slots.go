@@ -67,7 +67,7 @@ func (s *uploadSlots) held(who string) int {
 	return s.open[who]
 }
 
-// busyProblem is the refusal of a person who has too many uploads open: a problem that
+// busyProblem is the refusal of an upload there is no room for now: a problem that
 // also says when to ask again. The header is carried by the error because a header set
 // before ctx.Error is lost when the error is rendered.
 type busyProblem struct {

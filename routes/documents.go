@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"time"
 
+	portalapi "github.com/signbyte/signbyte-bff"
 	"github.com/signbyte/signbyte-bff/clients"
 	"github.com/signbyte/signbyte-bff/routes/response"
 
@@ -26,7 +27,7 @@ import (
 // multipartOverheadBytes is the room a multipart/form-data request gets beyond
 // its file cap, for the boundaries, part headers and the small text fields that
 // travel with the file.
-const multipartOverheadBytes = 1 << 20
+const multipartOverheadBytes = portalapi.MultipartOverheadBytes
 
 // uploadDocument forwards the user's upload to the document service on the user's
 // behalf, so the stored document is owned by the user.
@@ -57,6 +58,10 @@ func (r *router) uploadDocument(ctx *azugo.Context) {
 
 	obo, ok := r.onBehalf(ctx)
 	if !ok {
+		return
+	}
+
+	if refuseEncodedBody(ctx, "err:files:encodedBody") {
 		return
 	}
 

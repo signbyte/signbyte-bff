@@ -165,6 +165,10 @@ type Slot struct {
 	// default; set by the system that prepared the envelope. Forwarded to the app only
 	// on the viewer's own slot (or every slot for the owner) — see the composed view.
 	ReturnURL string `json:"returnUrl,omitempty"`
+	// ConfirmedFiles names the files the signer of this slot confirmed they sign
+	// although not every signature covered them. Every viewer of the envelope
+	// sees it.
+	ConfirmedFiles []string `json:"confirmedFiles,omitempty"`
 }
 
 // DocRef is one document attached to an envelope. Filename is resolved by the BFF from
@@ -376,11 +380,13 @@ func (c *Envelope) SlotEligible(ctx context.Context, obo OnBehalf, id, slotID st
 }
 
 // SetSlotJob records the signing job that backs a slot, so the envelope view can
-// later reconcile that slot's live signing state.
-func (c *Envelope) SetSlotJob(ctx context.Context, obo OnBehalf, id, slotID, jobID string) error {
+// later reconcile that slot's live signing state, with the files the signer
+// confirmed for that signing (none for most).
+func (c *Envelope) SetSlotJob(ctx context.Context, obo OnBehalf, id, slotID, jobID string, confirmedFiles []string) error {
 	body, err := json.Marshal(struct {
-		JobID string `json:"jobId"`
-	}{JobID: jobID})
+		JobID          string   `json:"jobId"`
+		ConfirmedFiles []string `json:"confirmedFiles,omitempty"`
+	}{JobID: jobID, ConfirmedFiles: confirmedFiles})
 	if err != nil {
 		return err
 	}

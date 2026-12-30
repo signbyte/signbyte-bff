@@ -6,6 +6,7 @@ import (
 
 	"azugo.io/azugo"
 	"github.com/valyala/fasthttp"
+	"go.uber.org/zap"
 
 	"github.com/gmb-lib/go-authbyte/asclient"
 	"github.com/gmb-lib/go-authbyte/identitycode"
@@ -686,6 +687,7 @@ func (r *router) signEnvelopeSlot(ctx *azugo.Context) {
 		SealID:             req.SealID,
 		PostAuthRedirect:   postAuthRedirect,
 		AuthErrorRedirect:  authErrorRedirect,
+		ConfirmedFiles:     req.ConfirmedFiles,
 	})
 	if err != nil {
 		r.relayErr(ctx, err)
@@ -693,11 +695,23 @@ func (r *router) signEnvelopeSlot(ctx *azugo.Context) {
 		return
 	}
 
-	// Record the job on the slot so the envelope view can reconcile its live state.
-	// Best effort: a failure here does not lose the job, since the signing service
-	// also reports completion through its own callback.
-	if err := r.Envelope().SetSlotJob(ctx, obo, id, slot, job.JobID); err != nil {
+	// Record the job on the slot so the envelope view can reconcile its live state,
+	// with the files the orchestrator took as confirmed. Without any, this is best
+	// effort: a failure does not lose the job, since the signing service also
+	// reports completion through its own callback. With confirmed files the record
+	// is the trail of that confirmation, so no signature is made without it: the
+	// begun signing is abandoned and the call fails.
+	if err := r.Envelope().SetSlotJob(ctx, obo, id, slot, job.JobID, job.ConfirmedFiles); err != nil {
 		ctx.Log().Warn("recording signing job on slot failed")
+
+		if len(job.ConfirmedFiles) > 0 {
+			if abandonErr := r.Signflow().Abandon(ctx, obo, job.JobID); abandonErr != nil {
+				ctx.Log().Error("abandoning the unrecorded signing failed", zap.Error(abandonErr))
+			}
+			r.relayErr(ctx, err)
+
+			return
+		}
 	}
 
 	ctx.StatusCode(fasthttp.StatusCreated)

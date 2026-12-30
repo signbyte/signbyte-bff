@@ -5,6 +5,7 @@ go 1.27.5
 require (
 	azugo.io/azugo v0.53.2
 	azugo.io/core v0.52.3
+	github.com/gmb-lib/go-asice v1.7.0
 	github.com/gmb-lib/go-authbyte v0.54.0
 	github.com/gmb-lib/go-docgate v1.0.8
 	github.com/gmb-lib/go-gdpr-audit v1.5.0
@@ -31,7 +32,6 @@ require (
 	github.com/felixge/httpsnoop v1.1.0 // indirect
 	github.com/fsnotify/fsnotify v1.10.1 // indirect
 	github.com/gabriel-vasile/mimetype v1.4.17 // indirect
-	github.com/gmb-lib/go-asice v1.6.6 // indirect
 	github.com/go-jose/go-jose/v4 v4.1.9 // indirect
 	github.com/go-logr/logr v1.4.4 // indirect
 	github.com/go-logr/stdr v1.2.2 // indirect

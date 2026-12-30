@@ -165,7 +165,7 @@ func TestEnvelopeSetSlotJobTransitionScope(t *testing.T) {
 	}}
 	env := NewEnvelope(d, "http://envelope:8080", "svc:envelope")
 
-	err := env.SetSlotJob(context.Background(), OnBehalf{Sub: "user-1", Token: "tok"}, "env-1", "s-1", "job-1")
+	err := env.SetSlotJob(context.Background(), OnBehalf{Sub: "user-1", Token: "tok"}, "env-1", "s-1", "job-1", nil)
 	qt.Assert(t, qt.IsNil(err))
 	qt.Assert(t, qt.Equals(d.lastScope, scopeEnvTransition))
 	qt.Assert(t, qt.Equals(d.lastMethod, http.MethodPost))

@@ -74,6 +74,9 @@ type SignSlot struct {
 	// when they hold several — the ids come from the session's /me seals).
 	// Empty with a single seal is fine; the signing provider then resolves it.
 	SealID string `json:"sealId,omitempty"`
+	// ConfirmedFiles names the files the person confirmed they sign although not
+	// every signature in the container covers them.
+	ConfirmedFiles []string `json:"confirmedFiles,omitempty" validate:"omitempty,max=1000,dive,required,max=1024"`
 }
 
 // Validate implements azugo.Validator.

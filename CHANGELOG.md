@@ -3,6 +3,30 @@
 Notable changes to this service, newest first, per release. This file is written for whoever
 runs the service or integrates against it.
 
+## v0.9.0
+
+**Deploy the document store, the envelope service and the signing service that go with it first** (their database
+migrations before them), **then this service, then the web application.** With an older one of them nothing is marked
+and signing works as before.
+
+### Added
+
+- **A file in a signed container that not every signer signed is shown.** Wherever `innerFiles[]` are answered, such a
+  file carries `notSignedByAll: true`.
+- **Signing it takes a confirmation.** `POST /api/portal/v1/envelopes/{id}/slots/{slot}/sign` takes `confirmedFiles`
+  (file names) and the begun signing answers the ones accepted. Without it the signing service refuses
+  `409 err:signing:filesNotSignedByAll`. **What to do:** a client that signs containers received from outside sends the
+  names of the marked files the person agreed to sign.
+- **The confirmation is on the envelope.** `slots[].confirmedFiles` in `GET /api/portal/v1/envelopes/{id}`. When it
+  cannot be recorded, the begun signing is abandoned and the call fails.
+- **The public check names them.** `POST /api/portal/v1/verify` answers `filesNotSignedByAll` beside the validation
+  answer, which is unchanged.
+
+### Security
+
+- **The public check reads less of a container:** a file list or a signature file that unpacks to more than 8 MiB is
+  refused, `413 err:verify:fileTooLarge`. The signed files themselves have the size limit they had.
+
 ## v0.8.1
 
 ### Changed

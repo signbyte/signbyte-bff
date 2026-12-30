@@ -13,6 +13,7 @@ import (
 	"github.com/valyala/fasthttp"
 	"go.uber.org/zap"
 
+	asice "github.com/gmb-lib/go-asice"
 	docgate "github.com/gmb-lib/go-docgate"
 	"github.com/gmb-lib/go-platform-kit/correlation"
 	pkerrors "github.com/gmb-lib/go-platform-kit/errors"
@@ -115,7 +116,8 @@ func (r *router) verifyDocument(ctx *azugo.Context) {
 	// The document gate: only a signed PDF or a signed, well-formed ASiC-E is
 	// forwarded — everything else is rejected here with a typed reason, so
 	// garbage never consumes provider quota.
-	if _, err := docgate.Check(docgate.ModeVerify, fh.Filename, data, docgate.WithMaxBytes(maxBytes)); err != nil {
+	if _, err := docgate.Check(docgate.ModeVerify, fh.Filename, data,
+		docgate.WithMaxBytes(maxBytes), docgate.WithContainerLimits(verifyContainerLimits)); err != nil {
 		r.recordVerify(ctx, ip, fh.Size, sha, "rejected", "")
 		switch {
 		case errors.Is(err, docgate.ErrTooLarge):
@@ -192,7 +194,34 @@ func (r *router) verifyDocument(ctx *azugo.Context) {
 	v.ValidatedAt = time.Now().UTC().Format(time.RFC3339)
 
 	r.recordVerify(ctx, ip, fh.Size, sha, v.Verdict, res.SessionID)
-	ctx.JSON(v)
+	ctx.JSON(verifyAnswer{Validation: v, FilesNotSignedByAll: filesNotSignedByAll(data)})
+}
+
+// verifyContainerLimits bounds what the public check reads of a container itself:
+// its file list and its signature files, unpacked. The files that were signed are
+// not held to it. Anybody may send a file here, and a small one can unpack to much.
+var verifyContainerLimits = asice.Limits{MaxEntryBytes: 8 << 20}
+
+// verifyAnswer is the public check's answer: the shared validation answer,
+// unchanged, and beside it what this service reads from the container itself.
+type verifyAnswer struct {
+	*answer.Validation
+
+	FilesNotSignedByAll []string `json:"filesNotSignedByAll,omitempty"`
+}
+
+// filesNotSignedByAll names the files of a signed container that at least one of
+// its signatures does not cover, a file changed after signing among them. A
+// damaged container is looked at too: the validator finds a signed file by its
+// content and may pass one whose files were renamed. None when the file is no
+// container this can read. The names are never logged.
+func filesNotSignedByAll(data []byte) []string {
+	c, err := asice.Coverage(data, asice.WithLimits(verifyContainerLimits))
+	if err != nil {
+		return nil
+	}
+
+	return c.NotCoveredByAll()
 }
 
 // recordVerify emits the abuse-evidence event for one verify request,

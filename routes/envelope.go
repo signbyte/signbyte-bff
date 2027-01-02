@@ -92,6 +92,9 @@ func (r *router) createEnvelope(ctx *azugo.Context) {
 	// document keeps today's plain path — no bundle.
 	docs := req.Documents
 	if len(docs) >= 2 {
+		if !r.documentsReady(ctx) {
+			return
+		}
 		bundle, err := r.Documents().Bundle(ctx, obo, docs)
 		if err != nil {
 			r.relayErr(ctx, err)

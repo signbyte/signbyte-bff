@@ -123,10 +123,14 @@ func register(a *portalapi.App) (*router, error) {
 
 	// Authenticated by the session cookie.
 	authed := v1.Group("")
-	authed.Use(r.requireSession())
+	authed.Use(r.requireSession(false))
 	authed.Get("/me", r.me)
 	authed.Post("/session/refresh", r.refresh)
-	authed.Post("/logout", r.logout)
+
+	// Signing out drops the cookie even when the session store cannot be read.
+	leaving := v1.Group("")
+	leaving.Use(r.requireSession(true))
+	leaving.Post("/logout", r.logout)
 
 	// Document composition (on the user's behalf).
 	authed.Get("/dashboard", r.dashboard)

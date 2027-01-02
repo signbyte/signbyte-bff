@@ -3,6 +3,19 @@
 Notable changes to this service, newest first, per release. This file is written for whoever
 runs the service or integrates against it.
 
+## v0.9.1
+
+### Fixed
+
+- **A failing session store no longer ends sessions.** When the store cannot be read, or does not take a renewed
+  session, the answer is `503 err:session:unavailable` and the session cookie is kept, where it was `401`. Only a session
+  the store does not hold answers `401`. Signing out during such a fault answers `503` and drops the cookie. **What to
+  do:** a client takes this `503` as "try again", not as signed out.
+- **The cookie of an ended session is cleared.** The `401` for an absent or expired session now carries the cookie's
+  removal.
+- **Two documents without a document service answer `503`.** Creating an envelope of two or more documents answers
+  `503 err:document:notConfigured` where it answered `500`.
+
 ## v0.9.0
 
 **Deploy the document store, the envelope service and the signing service that go with it first** (their database

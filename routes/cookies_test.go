@@ -136,7 +136,7 @@ func sessionProbe(t *testing.T, environment string) (*api.App, *azugo.TestApp) {
 	app := api.TestAppIn(t, environment)
 	r := &router{App: app}
 	g := app.Group("/probe")
-	g.Use(r.requireSession())
+	g.Use(r.requireSession(false))
 	g.Get("", func(ctx *azugo.Context) {
 		_, sess := sessionFromCtx(ctx)
 		ctx.Text(sess.Subject)

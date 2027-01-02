@@ -704,8 +704,7 @@ func (r *router) onBehalf(ctx *azugo.Context) (clients.OnBehalf, bool) {
 
 	token, err := r.freshToken(ctx, sid, sess)
 	if err != nil {
-		ctx.Error(pkerrors.NewProblem("err:session:unauthorized",
-			pkerrors.WithDetail("session could not be refreshed")))
+		r.refreshFailed(ctx, err)
 
 		return clients.OnBehalf{}, false
 	}

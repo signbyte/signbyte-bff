@@ -2,6 +2,8 @@ package routes
 
 import (
 	"crypto/ecdsa"
+	"errors"
+	"fmt"
 	"regexp"
 	"time"
 
@@ -268,8 +270,7 @@ func (r *router) me(ctx *azugo.Context) {
 
 	token, err := r.freshToken(ctx, sid, sess)
 	if err != nil {
-		ctx.Error(pkerrors.NewProblem("err:session:unauthorized",
-			pkerrors.WithDetail("session could not be refreshed")))
+		r.refreshFailed(ctx, err)
 
 		return
 	}
@@ -340,7 +341,7 @@ func (r *router) refresh(ctx *azugo.Context) {
 
 	applyTokens(sess, tokens)
 	if err := r.Sessions().PutSession(ctx, sid, sess); err != nil {
-		r.fail(ctx, err)
+		r.sessionUnavailable(ctx, err)
 
 		return
 	}
@@ -407,10 +408,25 @@ func (r *router) freshToken(ctx *azugo.Context, sid string, sess *session.Sessio
 	}
 	applyTokens(sess, tokens)
 	if err := r.Sessions().PutSession(ctx, sid, sess); err != nil {
-		return "", err
+		return "", fmt.Errorf("%w: %w", errSessionStore, err)
 	}
 
 	return sess.AccessToken, nil
+}
+
+// errSessionStore marks a renewed session the store did not take.
+var errSessionStore = errors.New("session store")
+
+// refreshFailed answers a request whose access token could not be renewed: a
+// store fault is unavailability, anything else ends the session.
+func (r *router) refreshFailed(ctx *azugo.Context, err error) {
+	if errors.Is(err, errSessionStore) {
+		r.sessionUnavailable(ctx, err)
+
+		return
+	}
+	ctx.Error(pkerrors.NewProblem("err:session:unauthorized",
+		pkerrors.WithDetail("session could not be refreshed")))
 }
 
 // fail logs an internal error (with its cause, off the wire) and returns a generic

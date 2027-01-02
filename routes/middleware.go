@@ -1,8 +1,11 @@
 package routes
 
 import (
+	"errors"
+
 	"azugo.io/azugo"
 	"github.com/valyala/fasthttp"
+	"go.uber.org/zap"
 
 	pkerrors "github.com/gmb-lib/go-platform-kit/errors"
 
@@ -16,9 +19,12 @@ const (
 )
 
 // requireSession resolves the session cookie to the server-held session, failing
-// closed when it is absent or expired. A write another origin's page sent never
-// gets this far: the router refuses it first.
-func (r *router) requireSession() azugo.RequestHandlerFunc {
+// closed when it is absent or expired, and when the store cannot be read. Only a
+// session the store does not hold loses its cookie: after a store fault the same
+// session may serve again. With signingOut the cookie is dropped then too, for a
+// person who asked to leave. A write another origin's page sent never gets this
+// far: the router refuses it first.
+func (r *router) requireSession(signingOut bool) azugo.RequestHandlerFunc {
 	sessionCookie := r.Config().CookieName
 
 	return func(next azugo.RequestHandler) azugo.RequestHandler {
@@ -32,10 +38,20 @@ func (r *router) requireSession() azugo.RequestHandlerFunc {
 			}
 
 			sess, err := r.Sessions().GetSession(ctx, sid)
-			if err != nil {
-				clearSessionCookies(ctx, sessionCookie)
+			// The cookie is cleared after the error is written: writing it starts
+			// the answer afresh.
+			if errors.Is(err, session.ErrNotFound) {
 				ctx.Error(pkerrors.NewProblem("err:session:unauthorized",
 					pkerrors.WithDetail("session expired")))
+				clearSessionCookies(ctx, sessionCookie)
+
+				return
+			}
+			if err != nil {
+				r.sessionUnavailable(ctx, err)
+				if signingOut {
+					clearSessionCookies(ctx, sessionCookie)
+				}
 
 				return
 			}
@@ -45,6 +61,16 @@ func (r *router) requireSession() azugo.RequestHandlerFunc {
 			next(ctx)
 		}
 	}
+}
+
+// sessionUnavailable answers a request the session store failed. The session may
+// well be live, so the answer says try again, not signed out. The cause stays off
+// the wire.
+func (r *router) sessionUnavailable(ctx *azugo.Context, err error) {
+	ctx.Log().Error("session store failed", zap.Error(err))
+	ctx.Error(pkerrors.NewProblem("err:session:unavailable",
+		pkerrors.WithStatus(fasthttp.StatusServiceUnavailable),
+		pkerrors.WithTitle("Session temporarily unavailable")))
 }
 
 // sessionFromCtx returns the session + its id resolved by requireSession.
